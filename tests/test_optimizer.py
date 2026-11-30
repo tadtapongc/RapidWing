@@ -1,0 +1,429 @@
+"""Tests for Phase 2: SQLite store, Pareto/HV math, async/sync BO loop, verification, and reporting."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rapidwing.cfd.evaluator import TrialResult
+from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult
+from rapidwing.optimize.driver import (
+    BoTorchQLogNEHVIProposer,
+    DesignSpaceCodec,
+    OptimizationDriver,
+    OptunaProposer,
+    botorch_available,
+    optuna_available,
+)
+from rapidwing.optimize.objectives import (
+    compute_hypervolume_2d,
+    fidelity_rank_correlation,
+    lap_time_score,
+    pareto_front,
+    select_top_k_for_verification,
+)
+from rapidwing.optimize.report import generate_study_report
+from rapidwing.optimize.store import StudyStore, TrialRecord
+from rapidwing.schema import StudyConfig, WingDesign
+
+STUDY_PATH = Path(__file__).resolve().parents[1] / "studies" / "rear_wing_3elem.json"
+
+
+class MockAsyncRunner(CaseRunner):
+    """Deterministic non-blocking mock runner simulating staggered HPC completion times."""
+
+    def __init__(self, polls_to_finish: int = 2) -> None:
+        self.polls_to_finish = polls_to_finish
+        self._counter = 0
+        self._remaining: dict[str, int] = {}
+
+    def submit(self, case_dir: str | Path) -> RunHandle:
+        self._counter += 1
+        jid = f"mock_{self._counter}"
+        # Stagger completion counts so async X_pending slots free up at different ticks
+        self._remaining[jid] = 1 + (self._counter % max(1, self.polls_to_finish))
+        return RunHandle(case_dir=Path(case_dir), job_id=jid, backend="mock")
+
+    def poll(self, handle: RunHandle) -> RunResult | None:
+        left = self._remaining.get(handle.job_id, 0) - 1
+        self._remaining[handle.job_id] = left
+        if left > 0:
+            return None
+        return RunResult(
+            case_dir=handle.case_dir,
+            job_id=handle.job_id,
+            state="COMPLETED",
+            exit_code=0,
+            attempts=1,
+        )
+
+    def cancel(self, handle: RunHandle) -> None:
+        self._remaining[handle.job_id] = 0
+
+
+def _mock_case_builder(
+    design: WingDesign,
+    study: StudyConfig,
+    trial_dir: Path,
+    fidelity: str,
+    reconstruct: str,
+) -> Path:
+    """Fast mock case builder that persists design + fidelity metadata without meshing."""
+    case_dir = trial_dir / "case"
+    case_dir.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "name": design.name,
+        "fidelity": fidelity,
+        "reconstruct": reconstruct,
+        "main_aoa": design.elements[0].aoa_deg,
+        "flap1_aoa": design.elements[1].aoa_deg,
+        "flap1_gap": design.elements[1].slot_gap,
+        "flap1_ov": design.elements[1].slot_overlap,
+        "flap2_aoa": design.elements[2].aoa_deg,
+        "flap2_gap": design.elements[2].slot_gap,
+        "flap2_ov": design.elements[2].slot_overlap,
+        "gurney_mm": design.gurney_height_mm,
+    }
+    (case_dir / "mock_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return case_dir
+
+
+def _mock_aero_evaluator(case_dir: Path, study: StudyConfig) -> TrialResult:
+    """Synthetic multi-element rear wing physics with stall, limit-cycle sem, and hidden CFD failures."""
+    meta = json.loads((case_dir / "mock_meta.json").read_text(encoding="utf-8"))
+    a0 = float(meta["main_aoa"])
+    a1 = float(meta["flap1_aoa"])
+    a2 = float(meta["flap2_aoa"])
+    g1 = float(meta["flap1_gap"])
+    g2 = float(meta["flap2_gap"])
+    gh = float(meta["gurney_mm"])
+    fid = str(meta["fidelity"])
+
+    # Hidden-constraint CFD divergence / severe drift at extreme flap2 AoA + tight gap
+    if a2 > 64.5 and g2 < 0.014:
+        return TrialResult(
+            case_dir=str(case_dir),
+            case_name=case_dir.name,
+            status="diverged",
+            usable=False,
+            feasible=False,
+            infeasible_reason="solver_diverged",
+        )
+
+    # Smooth trade-off: optimal gaps near 16 mm / 14 mm, strong DF with AoA & Gurney, quadratic drag
+    gap_eff = math.exp(-((g1 - 0.016) / 0.012) ** 2) * math.exp(-((g2 - 0.014) / 0.010) ** 2)
+    df = (110.0 + 3.2 * a0 + 1.8 * a1 + 1.4 * a2 + 2.2 * gh) * (0.75 + 0.25 * gap_eff)
+    # Mild stall rollover near very high flap2 AoA
+    if a2 > 58.0:
+        df -= 2.0 * (a2 - 58.0) ** 1.4
+    drag = 32.0 + 0.03 * (a0**2) + 0.025 * (a1**2) + 0.012 * (max(0.0, a2) ** 2) + 0.9 * gh
+    drag *= 1.05 - 0.08 * gap_eff
+
+    # Standard fidelity shifts absolute bias by +4% DF / -3% Drag while preserving strong rank order
+    if fid == "standard":
+        df *= 1.04
+        drag *= 0.97
+
+    # Higher AoA introduces larger steady-RANS limit-cycle SEM
+    sem_df = 0.6 + 0.08 * max(0.0, a2 - 45.0)
+    sem_dr = 0.25 + 0.03 * max(0.0, a2 - 45.0)
+    q_dyn = 0.5 * 1.225 * (study.cfd.velocity**2)
+
+    return TrialResult(
+        case_dir=str(case_dir),
+        case_name=case_dir.name,
+        status="converged" if a2 <= 56.0 else "completed",
+        usable=True,
+        feasible=True,
+        downforce_N=df,
+        drag_N=drag,
+        ld_ratio=df / drag,
+        cl_a=df / q_dyn,
+        cd_a=drag / q_dyn,
+        cm=-0.15 - 0.002 * a2,
+        cop_z=-0.22 - 0.001 * (a2 - 50.0),
+        downforce_std_pct=1.2 if a2 > 56.0 else 0.25,
+        drag_std_pct=1.0 if a2 > 56.0 else 0.20,
+        downforce_drift_pct=0.4 if a2 > 56.0 else 0.10,
+        drag_drift_pct=0.3 if a2 > 56.0 else 0.08,
+        downforce_sem_N=sem_df,
+        drag_sem_N=sem_dr,
+        parts={
+            "mainplane": {"downforce_N": 0.45 * df, "drag_N": 0.30 * drag},
+            "flap1": {"downforce_N": 0.33 * df, "drag_N": 0.32 * drag},
+            "flap2": {"downforce_N": 0.22 * df, "drag_N": 0.28 * drag},
+            "endplate": {"downforce_N": 0.0, "drag_N": 0.10 * drag},
+        },
+        cell_count=2_100_000 if fid == "fast" else 8_500_000,
+        yplus_mean=38.0 if fid == "fast" else 24.0,
+        yplus_max=72.0 if fid == "fast" else 48.0,
+    )
+
+
+def test_store_nfs_safe_journal_and_dedup(tmp_path: Path) -> None:
+    db_path = tmp_path / "study.db"
+    with StudyStore(db_path) as store:
+        assert store.journal_mode == "DELETE"
+        store.ensure_study("s1", {"a": 1}, rapidwing_sha="abc", rapidfoam_sha="def")
+        t1 = store.create_trial(
+            study_name="s1",
+            stage="explore",
+            fidelity="fast",
+            state="COMPLETE",
+            sampler="sobol",
+            params={"x": 1.0},
+            design_hash="d1",
+            provenance_hash="p1",
+            feasible=True,
+        )
+        found = store.find_by_provenance("s1", "p1", stage="explore", fidelity="fast")
+        assert found is not None and found.trial_id == t1.trial_id
+        assert store.find_by_provenance("s1", "p1", stage="verify", fidelity="standard") is None
+
+
+def test_pareto_hypervolume_and_top_k_selection() -> None:
+    def _rec(tid: int, df: float, dr: float, hash_: str | None = None) -> TrialRecord:
+        return TrialRecord(
+            trial_id=tid,
+            study_name="s",
+            stage="explore",
+            fidelity="fast",
+            state="COMPLETE",
+            sampler="sobol",
+            params={"a": float(tid)},
+            design_hash=hash_ or f"h{tid}",
+            provenance_hash=f"p{tid}",
+            feasible=True,
+            downforce_N=df,
+            drag_N=dr,
+            ld_ratio=df / dr,
+        )
+
+    trials = [
+        _rec(1, 100.0, 40.0),   # Pareto
+        _rec(2, 130.0, 50.0),   # Pareto
+        _rec(3, 120.0, 55.0),   # Dominated by trial 2
+        _rec(4, 160.0, 70.0),   # Pareto
+        _rec(5, 180.0, 95.0),   # Pareto
+        _rec(6, 175.0, 100.0),  # Dominated by trial 5
+    ]
+    front = pareto_front(trials)
+    assert [t.trial_id for t in front] == [1, 2, 4, 5]
+
+    hv = compute_hypervolume_2d(
+        [float(t.downforce_N) for t in trials],  # type: ignore[arg-type]
+        [float(t.drag_N) for t in trials],       # type: ignore[arg-type]
+        ref_downforce=50.0,
+        ref_drag=120.0,
+    )
+    # Manual exact strips: (120-40)*(100-50) + (120-50)*(130-100) + (120-70)*(160-130) + (120-95)*(180-160)
+    expected_hv = 80 * 50 + 70 * 30 + 50 * 30 + 25 * 20
+    assert hv == pytest.approx(expected_hv, abs=1e-6)
+
+    top3 = select_top_k_for_verification(trials, k_count=3, lap_time_drag_weight_k=2.0)
+    assert len(top3) == 3
+    assert 5 in {t.trial_id for t in top3}  # max DF extreme included
+
+    # Verify rank correlation helper
+    ver = [_rec(10 + i, float(t.downforce_N) * 1.05, float(t.drag_N) * 0.96, hash_=t.design_hash) for i, t in enumerate(front)]  # type: ignore[arg-type]
+    corr = fidelity_rank_correlation(front, ver)
+    assert corr["n_pairs"] == 4
+    assert corr["spearman_downforce"] == pytest.approx(1.0)
+    assert corr["spearman_drag"] == pytest.approx(1.0)
+
+
+def test_async_closed_loop_resume_verify_and_report(tmp_path: Path) -> None:
+    base_study = StudyConfig.from_json(STUDY_PATH)
+    opt_cfg = replace(
+        base_study.optimization,
+        sampler="qlognehvi",
+        dispatch="async",
+        max_concurrent=4,
+        warmup_sobol_trials=10,
+        n_trials=22,
+    )
+    cfd_cfg = replace(base_study.cfd, verify_top_k=3)
+    study = replace(base_study, optimization=opt_cfg, cfd=cfd_cfg)
+
+    run_dir = tmp_path / "opt_async"
+
+    # Phase A: run first 12 trials (10 Sobol warmup + 2 active)
+    with OptimizationDriver(
+        study,
+        run_dir,
+        MockAsyncRunner(polls_to_finish=2),
+        sampler="scipy",
+        seed=7,
+        poll_interval_s=0.0,
+        case_builder_fn=_mock_case_builder,
+        evaluator_fn=_mock_aero_evaluator,
+    ) as drv1:
+        part1 = drv1.run_exploration(n_trials=12)
+        cfd_part1 = [t for t in part1 if t.state in ("COMPLETE", "CFD_FAILED")]
+        assert len(cfd_part1) == 12
+        warmup_feas = [t for t in cfd_part1[:10] if t.feasible]
+        hv_warmup = compute_hypervolume_2d(
+            [float(t.downforce_N) for t in warmup_feas if t.downforce_N is not None],
+            [float(t.drag_N) for t in warmup_feas if t.drag_N is not None],
+            ref_downforce=60.0,
+            ref_drag=180.0,
+        )
+
+    # Phase B: resume from exact same SQLite DB up to 22 trials + Stage 2 verification
+    with OptimizationDriver(
+        study,
+        run_dir,
+        MockAsyncRunner(polls_to_finish=2),
+        sampler="scipy",
+        seed=7,
+        poll_interval_s=0.0,
+        case_builder_fn=_mock_case_builder,
+        evaluator_fn=_mock_aero_evaluator,
+    ) as drv2:
+        all_exp = drv2.run_exploration(n_trials=22)
+        cfd_all = [t for t in all_exp if t.state in ("COMPLETE", "CFD_FAILED")]
+        assert len(cfd_all) == 22
+
+        # Provenance hashes must be unique across all CFD trials (resumed cleanly with 0 duplicates)
+        hashes = [t.provenance_hash for t in cfd_all]
+        assert len(hashes) == len(set(hashes))
+
+        all_feas = [t for t in cfd_all if t.feasible]
+        assert len(all_feas) >= 12
+        hv_final = compute_hypervolume_2d(
+            [float(t.downforce_N) for t in all_feas if t.downforce_N is not None],
+            [float(t.drag_N) for t in all_feas if t.drag_N is not None],
+            ref_downforce=60.0,
+            ref_drag=180.0,
+        )
+        assert hv_final >= hv_warmup
+
+        # Stage 2 verification promotion (fast -> standard)
+        ver_trials, corr = drv2.run_verification()
+        assert len(ver_trials) == 3
+        assert corr["n_pairs"] == 3
+        assert corr["spearman_downforce"] is not None and float(corr["spearman_downforce"]) >= 0.99
+
+    # Phase C: generate Pareto report + iso-lap-time SVG + winner STLs
+    summary = generate_study_report(study, run_dir, export_winners=True, export_step=False)
+    assert summary["pareto_count"] >= 2
+    assert summary["verify_feasible_count"] == 3
+    for key in ("all_trials_csv", "pareto_csv", "pareto_svg", "report_md"):
+        p = Path(summary["files"][key])
+        assert p.is_file() and p.stat().st_size > 0
+    assert "<svg" in Path(summary["files"]["pareto_svg"]).read_text(encoding="utf-8")
+    assert len(summary["winners"]) == 3
+    for w in summary["winners"]:
+        assert set(w["stl_files"].keys()) == {"mainplane", "flap1", "flap2", "endplate"}
+
+
+def test_sync_batch_dispatch_with_hidden_constraints(tmp_path: Path) -> None:
+    base_study = StudyConfig.from_json(STUDY_PATH)
+    opt_cfg = replace(
+        base_study.optimization,
+        dispatch="sync",
+        max_concurrent=3,
+        warmup_sobol_trials=6,
+        n_trials=12,
+    )
+    study = replace(base_study, optimization=opt_cfg)
+
+    with OptimizationDriver(
+        study,
+        tmp_path / "opt_sync",
+        MockAsyncRunner(polls_to_finish=1),
+        sampler="scipy",
+        seed=11,
+        poll_interval_s=0.0,
+        case_builder_fn=_mock_case_builder,
+        evaluator_fn=_mock_aero_evaluator,
+    ) as drv:
+        # Pre-seed one hidden-constraint CFD failure so feasibility surrogate is exercised
+        drv.store.create_trial(
+            study_name=study.study_name,
+            stage="explore",
+            fidelity="fast",
+            state="CFD_FAILED",
+            sampler="sobol",
+            params={
+                "mainplane.aoa_deg": 12.0,
+                "flap1.aoa_deg": 38.0,
+                "flap1.slot_gap": 0.012,
+                "flap1.slot_overlap": 0.010,
+                "flap2.aoa_deg": 67.0,
+                "flap2.slot_gap": 0.009,
+                "flap2.slot_overlap": 0.008,
+                "gurney.height_mm": 10.0,
+            },
+            design_hash="seeded_fail",
+            provenance_hash="seeded_fail_prov",
+            feasible=False,
+            infeasible_reason="solver_diverged",
+        )
+        trials = drv.run_exploration(n_trials=12)
+        cfd_trials = [t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]
+        assert len(cfd_trials) == 12
+        assert any(t.state == "CFD_FAILED" for t in cfd_trials)
+        assert sum(1 for t in cfd_trials if t.state == "COMPLETE") >= 8
+
+
+@pytest.mark.skipif(not botorch_available(), reason="Optional [bo] botorch/torch extra not installed")
+def test_botorch_qlognehvi_proposer_with_sem_and_feasibility_gp() -> None:
+    study = StudyConfig.from_json(STUDY_PATH)
+    codec = DesignSpaceCodec(study.design_space)
+    proposer = BoTorchQLogNEHVIProposer(seed=42, num_restarts=2, raw_samples=32)
+
+    history = []
+    for i in range(6):
+        p = {k: lo + (hi - lo) * ((i + 1) / 7.0) for k, (lo, hi) in study.design_space.items()}
+        history.append(
+            TrialRecord(
+                trial_id=i + 1,
+                study_name=study.study_name,
+                stage="explore",
+                fidelity="fast",
+                state="COMPLETE" if i < 5 else "CFD_FAILED",
+                sampler="sobol",
+                params=p,
+                design_hash=f"d{i}",
+                provenance_hash=f"p{i}",
+                feasible=(i < 5),
+                downforce_N=140.0 + 10.0 * i if i < 5 else None,
+                drag_N=55.0 + 4.0 * i if i < 5 else None,
+                downforce_sem_N=1.2 if i < 5 else None,
+                drag_sem_N=0.4 if i < 5 else None,
+            )
+        )
+    cands = proposer.propose(study, codec, history, [], n_candidates=2)
+    assert len(cands) == 2
+
+
+@pytest.mark.skipif(not optuna_available(), reason="Optional [hpc] optuna extra not installed")
+def test_optuna_proposer_with_hidden_constraints() -> None:
+    study = StudyConfig.from_json(STUDY_PATH)
+    codec = DesignSpaceCodec(study.design_space)
+    proposer = OptunaProposer(seed=42)
+    history = [
+        TrialRecord(
+            trial_id=i + 1,
+            study_name=study.study_name,
+            stage="explore",
+            fidelity="fast",
+            state="COMPLETE" if i < 5 else "CFD_FAILED",
+            sampler="sobol",
+            params={k: lo + (hi - lo) * ((i + 1) / 7.0) for k, (lo, hi) in study.design_space.items()},
+            design_hash=f"d{i}",
+            provenance_hash=f"p{i}",
+            feasible=(i < 5),
+            downforce_N=140.0 + 10.0 * i if i < 5 else None,
+            drag_N=55.0 + 4.0 * i if i < 5 else None,
+        )
+        for i in range(6)
+    ]
+    cands = proposer.propose(study, codec, history, [], n_candidates=2)
+    assert len(cands) == 2

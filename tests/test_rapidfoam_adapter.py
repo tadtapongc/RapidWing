@@ -1,0 +1,192 @@
+"""Tests for RapidFOAM adapter, live case generation, evaluator drift/sem gate, and SLURM retry."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from rapidwing.cad.stl_builder import export_wing_stls
+from rapidwing.cfd.evaluator import compute_series_stats, evaluate_trial
+from rapidwing.cfd.rapidfoam_adapter import build_rapidfoam_config, generate_case
+from rapidwing.cfd.runner import RunHandle, SlurmRunner
+from rapidwing.geometry.wing import build_wing_geometry
+from rapidwing.schema import StudyConfig
+
+STUDY_PATH = Path(__file__).resolve().parents[1] / "studies" / "rear_wing_3elem.json"
+
+
+def _rapidfoam_importable() -> bool:
+    try:
+        import rapidfoam  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def test_build_rapidfoam_config_contract() -> None:
+    study = StudyConfig.from_json(STUDY_PATH)
+    design = study.build_design()
+    cfg = build_rapidfoam_config(design, study.cfd, fidelity="fast", reconstruct="none")
+
+    assert cfg["fidelity"] == "fast"
+    assert cfg["symmetry_plane"] == 0.0
+    assert cfg["solver"]["reconstruct"] == "none"
+    assert cfg["mesh_params"]["base_cell_size"] == pytest.approx(0.045)
+    assert cfg["mesh_params"]["auto_gap"] is True
+    assert cfg["snap"]["multiRegionFeatureSnap"] is True
+    assert cfg["force_refs"]["Aref"] == pytest.approx(1.0)
+    assert cfg["monitor"]["fail_on_divergence"] is True
+    assert cfg["slurm"]["exclude"] == "cpu-dx360m4-[01-02]"
+
+
+@pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
+def test_live_rapidfoam_case_generation(tmp_path: Path) -> None:
+    study = StudyConfig.from_json(STUDY_PATH)
+    design = study.build_design({"gurney.height_mm": 8.0})
+    geom = build_wing_geometry(design)
+
+    stl_paths, _ = export_wing_stls(geom, tmp_path / "stl", verify=True)
+    case_dir = generate_case(
+        design,
+        study.cfd,
+        stl_paths,
+        tmp_path / "case",
+        project_dir=tmp_path,
+        fidelity="fast",
+        reconstruct="none",
+    )
+    assert case_dir is not None and case_dir.is_dir()
+
+    snappy = (case_dir / "system" / "snappyHexMeshDict").read_text(encoding="utf-8")
+    assert "multiRegionFeatureSnap true;" in snappy
+
+    ctrl = (case_dir / "system" / "controlDict").read_text(encoding="utf-8")
+    for part in ("mainplane", "flap1", "flap2", "endplate"):
+        assert f"forces_{part}" in ctrl
+    assert "Aref            1.0;" in ctrl
+
+    run_sh = (case_dir / "run.sh").read_text(encoding="utf-8")
+    assert "--exclude=cpu-dx360m4-[01-02]" in run_sh or "cpu-dx360m4-[01-02]" in run_sh
+
+
+def test_series_stats_distinguishes_limit_cycle_from_drift() -> None:
+    # Stationary limit-cycle oscillation: low drift (<0.5%), measurable std (~2%), finite sem
+    iters = list(range(200))
+    limit_cycle = [100.0 + 2.5 * math.sin(2.0 * math.pi * i / 20.0) for i in iters]
+    mean_lc, std_lc, drift_lc, sem_lc = compute_series_stats(limit_cycle, window=200)
+    assert mean_lc == pytest.approx(100.0, abs=0.2)
+    assert std_lc is not None and std_lc < 3.0
+    assert drift_lc is not None and drift_lc < 0.5
+    assert sem_lc is not None and sem_lc > 0.0
+
+    # Monotonically drifting series: high drift (>5%)
+    drifting = [80.0 + 0.2 * i for i in iters]
+    _m, _s, drift_hi, _sem = compute_series_stats(drifting, window=200)
+    assert drift_hi is not None and drift_hi > 10.0
+
+
+def _write_mock_case(
+    case_dir: Path,
+    *,
+    force_rows: list[tuple[int, float, float]],
+    moment_mx: float = -10.0,
+    cm_pitch: float = -0.12,
+    monitor_status: dict | None = None,
+) -> None:
+    case_dir.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        "outputs": {"drag_axis": "-z", "downforce_axis": "-y"},
+        "domain_faces": {"-x": "symmetry"},
+        "solver": {"end_time": len(force_rows)},
+        "monitor": {"window": 200, "threshold": 0.5},
+        "force_refs": {"Aref": 1.0, "lRef": 1.0, "CofR": [0.0, 0.85, -0.15]},
+    }
+    (case_dir / "case_config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    if monitor_status is not None:
+        (case_dir / "monitor_status.json").write_text(json.dumps(monitor_status), encoding="utf-8")
+
+    fdir = case_dir / "postProcessing" / "forces" / "0"
+    fdir.mkdir(parents=True, exist_ok=True)
+    flines = [
+        "# Time\ttotal_x\ttotal_y\ttotal_z\tpressure_x\tpressure_y\tpressure_z\tviscous_x\tviscous_y\tviscous_z"
+    ]
+    for t, drag, df in force_rows:
+        # drag_axis = -z => F_z = -drag; downforce_axis = -y => F_y = -df
+        flines.append(
+            f"{t}\t0.0\t{-df:.6f}\t{-drag:.6f}\t0.0\t{-df:.6f}\t{-drag:.6f}\t0.0\t0.0\t0.0"
+        )
+    (fdir / "force.dat").write_text("\n".join(flines) + "\n", encoding="utf-8")
+
+    mlines = [
+        "# Time\ttotal_x\ttotal_y\ttotal_z\tpressure_x\tpressure_y\tpressure_z\tviscous_x\tviscous_y\tviscous_z"
+    ]
+    for t, _d, _f in force_rows:
+        mlines.append(
+            f"{t}\t{moment_mx:.6f}\t0.0\t0.0\t{moment_mx:.6f}\t0.0\t0.0\t0.0\t0.0\t0.0"
+        )
+    (fdir / "moment.dat").write_text("\n".join(mlines) + "\n", encoding="utf-8")
+
+    cdir = case_dir / "postProcessing" / "forceCoeffs" / "0"
+    cdir.mkdir(parents=True, exist_ok=True)
+    clines = ["# Time\tCd\tCl\tCmPitch"]
+    for t, drag, df in force_rows:
+        clines.append(f"{t}\t{drag/245.0:.6f}\t{df/245.0:.6f}\t{cm_pitch:.6f}")
+    (cdir / "coefficient.dat").write_text("\n".join(clines) + "\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
+def test_evaluator_drift_limit_cycle_and_divergence_gate(tmp_path: Path) -> None:
+    # 1. Stationary limit-cycle completed run -> FEASIBLE with finite sem and CoP
+    lc_rows = [
+        (i + 1, 25.0 + 0.4 * math.sin(i * 0.4), 75.0 + 1.5 * math.sin(i * 0.4))
+        for i in range(250)
+    ]
+    lc_dir = tmp_path / "case_limit_cycle"
+    _write_mock_case(lc_dir, force_rows=lc_rows, moment_mx=-7.5, cm_pitch=-0.10)
+    res_lc = evaluate_trial(lc_dir, max_accept_drift_pct=1.5, max_accept_std_pct=5.0)
+    assert res_lc.feasible
+    assert res_lc.downforce_N == pytest.approx(150.0, abs=1.0)  # sym_factor=2
+    assert res_lc.drag_N == pytest.approx(50.0, abs=0.5)
+    assert res_lc.downforce_sem_N is not None and res_lc.downforce_sem_N > 0.0
+    assert res_lc.cm == pytest.approx(-0.20, abs=1e-3)
+    # cop_z = cofr_z + (2 * moment_mx) / downforce_N = -0.15 + (-15.0 / 150.0) = -0.25
+    assert res_lc.cop_z == pytest.approx(-0.25, abs=0.01)
+
+    # 2. High-drift completed run -> INFEASIBLE (hidden constraint)
+    drift_rows = [(i + 1, 25.0 + 0.05 * i, 60.0 + 0.25 * i) for i in range(250)]
+    drift_dir = tmp_path / "case_drifting"
+    _write_mock_case(drift_dir, force_rows=drift_rows)
+    res_drift = evaluate_trial(drift_dir, max_accept_drift_pct=1.5, max_accept_std_pct=5.0)
+    assert not res_drift.feasible
+    assert res_drift.infeasible_reason is not None and "high_drift" in res_drift.infeasible_reason
+
+    # 3. Diverged run -> INFEASIBLE
+    div_dir = tmp_path / "case_diverged"
+    _write_mock_case(div_dir, force_rows=lc_rows[:50], monitor_status={"status": "diverged"})
+    res_div = evaluate_trial(div_dir)
+    assert not res_div.feasible
+
+
+def test_slurm_runner_auto_retries_once_on_node_fail(tmp_path: Path) -> None:
+    (tmp_path / "run.sh").write_text("#!/bin/bash\necho ok\n", encoding="utf-8")
+    runner = SlurmRunner(exclude="cpu-dx360m4-[01-02]", max_node_fail_retries=1)
+
+    handle = RunHandle(case_dir=tmp_path, job_id="1001", backend="slurm", attempts=1)
+    with (
+        patch.object(runner, "_query_slurm_state", side_effect=[("NODE_FAIL", 132), ("COMPLETED", 0)]),
+        patch.object(runner, "_sbatch_submit", return_value="1002") as mock_sub,
+    ):
+        first_poll = runner.poll(handle)
+        assert first_poll is None  # retried automatically
+        assert handle.job_id == "1002"
+        assert handle.attempts == 2
+        mock_sub.assert_called_once()
+
+        second_poll = runner.poll(handle)
+        assert second_poll is not None
+        assert second_poll.state == "COMPLETED"
+        assert second_poll.attempts == 2

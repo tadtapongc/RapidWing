@@ -1,0 +1,22 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Optimization workspaces & generated CFD runs
+runs/
+*.sqlite
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
