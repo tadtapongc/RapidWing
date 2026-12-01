@@ -150,28 +150,287 @@
           </div>
         </div>
 
-        <!-- Right: Sliders, Airfoils & Export -->
+        <!-- Right: Standard Visual Wing Builder -->
         <div class="panel">
           <div class="panel-header">
-            <h3>Parameters &amp; Export</h3>
-            <select id="study-preset-select"></select>
+            <div class="toolbar-row">
+              <h3>Wing Builder</h3>
+              <span class="unsaved-pill" id="unsaved-pill" title="You have unsaved edits to this wing">Unsaved</span>
+            </div>
+            <div class="toolbar-row">
+              <select id="study-preset-select" style="max-width:170px;"></select>
+              <button class="btn btn-primary btn-xs" id="btn-quick-save-study" title="Save current wing configuration to active study file">Save</button>
+              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor" title="Inspect or edit raw Study JSON">JSON</button>
+            </div>
           </div>
+
+          <!-- 5-Section Standard Motorsport Wing Builder Tabs -->
+          <div class="builder-subtabs" role="tablist">
+            <button class="builder-subtab active" data-bpane="bpane-elements">Elements</button>
+            <button class="builder-subtab" data-bpane="bpane-span">Span &amp; 3D</button>
+            <button class="builder-subtab" data-bpane="bpane-endplate">Endplate</button>
+            <button class="builder-subtab" data-bpane="bpane-rules">Rules</button>
+            <button class="builder-subtab" data-bpane="bpane-export">Export</button>
+          </div>
+
           <div class="panel-body">
-            <div class="toolbar-row" style="margin-bottom:8px; justify-content:space-between;">
-              <span class="muted">Drag sliders or type exact values</span>
-              <button class="btn btn-xs" id="btn-reset-params">Reset Midpoint</button>
+            <!-- SUB-TAB 1: ELEMENTS (Mainplane + Flaps + Gurney) -->
+            <div class="builder-pane active" id="bpane-elements">
+              <div class="toolbar-row" style="justify-content:space-between;">
+                <span class="muted" id="elements-summary-label">Standard aero: Chord (mm), AoA (°), Gap &amp; Overlap (mm)</span>
+                <div class="toolbar-row">
+                  <label class="btn btn-xs" for="upload-airfoil-input" title="Upload custom Selig/Lednicer .dat airfoil">+ Airfoil .dat</label>
+                  <input type="file" id="upload-airfoil-input" accept=".dat,.txt" style="display:none;">
+                  <button class="btn btn-primary btn-xs" id="btn-add-element">+ Add Flap</button>
+                </div>
+              </div>
+
+              <div id="elements-cards-container" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+              <!-- Trailing-Edge Gurney Flap Card -->
+              <div class="card">
+                <h4>
+                  <span>Trailing-Edge Gurney Flap</span>
+                  <span class="muted mono" id="gurney-status-label">Off (0 mm)</span>
+                </h4>
+                <div class="param-slider-row">
+                  <span class="param-label">Height</span>
+                  <input type="range" id="wb-gurney-height-slider" min="0" max="20" step="0.5" value="0">
+                  <input type="number" class="slider-num" id="wb-gurney-height-num" min="0" max="25" step="0.5" value="0">
+                  <span class="param-unit">mm</span>
+                </div>
+                <div class="mini-grid-2" style="margin-top:6px;">
+                  <div class="form-field">
+                    <label>Gurney Thickness (mm)</label>
+                    <input type="number" id="wb-gurney-thick" min="0.5" max="6" step="0.1" value="1.5">
+                  </div>
+                  <div class="form-field">
+                    <label>Min Active Height (mm)</label>
+                    <input type="number" id="wb-gurney-min" min="1" max="10" step="0.5" value="3.0">
+                  </div>
+                </div>
+                <p class="field-hint">Below Min Active Height, Gurney snaps to Off (0 mm) so CFD mesh stays clean.</p>
+              </div>
             </div>
 
-            <div id="designer-sliders"></div>
+            <!-- SUB-TAB 2: SPAN, PLACEMENT & 3D STATIONS -->
+            <div class="builder-pane" id="bpane-span">
+              <div class="card">
+                <h4>Wing Type, Span &amp; Placement</h4>
+                <div class="form-grid">
+                  <div class="form-field">
+                    <label>Wing Type</label>
+                    <select id="wb-wing-type">
+                      <option value="rear">Rear Wing (free-air)</option>
+                      <option value="front">Front Wing (ground-effect)</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label>Placement Mode</label>
+                    <select id="wb-anchor-mode">
+                      <option value="auto_pack">Auto-Pack inside Rules Box</option>
+                      <option value="ride_height">Ride Height above Ground</option>
+                      <option value="fixed">Fixed Mainplane LE (Z, Y)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="mini-grid-2" style="margin-top:6px;">
+                  <div class="form-field">
+                    <label>Full Wing Span (mm)</label>
+                    <input type="number" id="wb-full-span" min="200" max="2000" step="10" value="960">
+                  </div>
+                  <div class="form-field">
+                    <label>Half-Span (CFD Sym, mm)</label>
+                    <input type="number" id="wb-half-span" min="100" max="1000" step="5" value="480">
+                  </div>
+                </div>
+                <div id="wb-ride-height-group" style="margin-top:6px; display:none;">
+                  <div class="param-slider-row">
+                    <span class="param-label">Ride Height</span>
+                    <input type="range" id="wb-ride-height-slider" min="15" max="150" step="1" value="35">
+                    <input type="number" class="slider-num" id="wb-ride-height-num" min="10" max="300" step="1" value="35">
+                    <span class="param-unit">mm</span>
+                  </div>
+                </div>
+                <div id="wb-fixed-anchor-group" class="mini-grid-2" style="margin-top:6px; display:none;">
+                  <div class="form-field">
+                    <label>Anchor Z (mm)</label>
+                    <input type="number" id="wb-anchor-z" step="5" value="150">
+                  </div>
+                  <div class="form-field">
+                    <label>Anchor Y (mm)</label>
+                    <input type="number" id="wb-anchor-y" step="5" value="650">
+                  </div>
+                </div>
+              </div>
 
-            <details class="accordion">
-              <summary>Airfoil Profiles &amp; Element Summary</summary>
-              <div class="accordion-body" id="designer-airfoil-controls"></div>
-            </details>
+              <div class="card">
+                <h4>
+                  <span>Spanwise 3D Stations (Lofting)</span>
+                  <div class="toolbar-row">
+                    <button class="btn btn-xs" id="btn-stations-uniform" title="Switch to uniform 2D extrusion across full span">Uniform</button>
+                    <button class="btn btn-xs" id="btn-stations-preset-fw" title="Apply 3-station tapered & washed-out front wing profile">3D Preset</button>
+                    <button class="btn btn-primary btn-xs" id="btn-add-station">+ Add Station</button>
+                  </div>
+                </h4>
+                <p class="field-hint" id="stations-mode-hint" style="margin-bottom:6px;">
+                  Uniform 2D extrusion (identical profile from centerline to endplate). Click "+ Add Station" for 3D taper, twist, sweep, or dihedral.
+                </p>
+                <div id="stations-table-wrap"></div>
+              </div>
+            </div>
 
-            <details class="accordion">
-              <summary>RapidFOAM Case Export Options</summary>
-              <div class="accordion-body">
+            <!-- SUB-TAB 3: ENDPLATE & FOOTPLATE -->
+            <div class="builder-pane" id="bpane-endplate">
+              <div class="card">
+                <div class="toggle-row">
+                  <label><input type="checkbox" id="wb-ep-enabled" checked> Endplate Enabled</label>
+                  <span class="muted mono">Outboard Tip</span>
+                </div>
+                <div id="wb-ep-fields" style="margin-top:8px;">
+                  <div class="form-grid">
+                    <div class="form-field">
+                      <label>Sizing Mode</label>
+                      <select id="wb-ep-mode">
+                        <option value="auto_envelope">Auto-Envelope (wrap wing)</option>
+                        <option value="fixed_box">Fixed Rules Box</option>
+                      </select>
+                    </div>
+                    <div class="form-field">
+                      <label>Wing-Endplate Junction</label>
+                      <select id="wb-ep-junction">
+                        <option value="embed">Embed into Endplate</option>
+                        <option value="planar_trim">Planar Trim</option>
+                      </select>
+                    </div>
+                    <div class="form-field">
+                      <label>Thickness (mm)</label>
+                      <input type="number" id="wb-ep-thick" min="2" max="25" step="0.5" value="6">
+                    </div>
+                    <div class="form-field">
+                      <label>LE Corner Radius (mm)</label>
+                      <input type="number" id="wb-ep-radius" min="0" max="25" step="0.5" value="3">
+                    </div>
+                    <div class="form-field">
+                      <label>Envelope Margin (mm)</label>
+                      <input type="number" id="wb-ep-margin" min="0" max="100" step="1" value="20">
+                    </div>
+                    <div class="form-field">
+                      <label>Embed Depth (mm)</label>
+                      <input type="number" id="wb-ep-embed" min="0" max="10" step="0.5" value="2">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="toggle-row">
+                  <label><input type="checkbox" id="wb-fp-enabled"> Ground-Effect Footplate</label>
+                  <span class="muted mono">Front Wing Flange</span>
+                </div>
+                <div id="wb-fp-fields" style="margin-top:8px; display:none;">
+                  <div class="form-grid">
+                    <div class="form-field">
+                      <label>Flange Width (mm)</label>
+                      <input type="number" id="wb-fp-width" min="10" max="150" step="1" value="45">
+                    </div>
+                    <div class="form-field">
+                      <label>Thickness (mm)</label>
+                      <input type="number" id="wb-fp-thick" min="2" max="20" step="0.5" value="5">
+                    </div>
+                    <div class="form-field">
+                      <label>Inboard Split (%)</label>
+                      <input type="number" id="wb-fp-inboard" min="0" max="100" step="5" value="70">
+                    </div>
+                    <div class="form-field">
+                      <label>Z Margin (mm)</label>
+                      <input type="number" id="wb-fp-zmargin" min="0" max="100" step="1" value="0">
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 4: RULES BOX, KEEP-OUTS & CHECKLIST -->
+            <div class="builder-pane" id="bpane-rules">
+              <div class="card">
+                <h4>Live Rules &amp; Manufacturability Checklist</h4>
+                <div class="check-list" id="wb-rules-checklist"></div>
+              </div>
+
+              <div class="card">
+                <h4>FSAE Rules Envelope Box (mm)</h4>
+                <p class="field-hint" style="margin-bottom:6px;">X = half-span, Y = height above ground, Z = longitudinal (+Z forward).</p>
+                <div class="mini-grid-3">
+                  <div class="form-field"><label>X Min</label><input type="number" id="wb-rb-xmin" step="10"></div>
+                  <div class="form-field"><label>Y Min</label><input type="number" id="wb-rb-ymin" step="10"></div>
+                  <div class="form-field"><label>Z Min</label><input type="number" id="wb-rb-zmin" step="10"></div>
+                  <div class="form-field"><label>X Max</label><input type="number" id="wb-rb-xmax" step="10"></div>
+                  <div class="form-field"><label>Y Max</label><input type="number" id="wb-rb-ymax" step="10"></div>
+                  <div class="form-field"><label>Z Max</label><input type="number" id="wb-rb-zmax" step="10"></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <h4>
+                  <span>Keep-Out Zones (Tire / Chassis, mm)</span>
+                  <button class="btn btn-primary btn-xs" id="btn-add-keepout">+ Add Keep-Out</button>
+                </h4>
+                <div id="keepouts-container" style="display:flex; flex-direction:column; gap:6px;"></div>
+              </div>
+
+              <div class="card">
+                <h4>Manufacturability &amp; Mesh Gate Limits</h4>
+                <div class="form-grid">
+                  <div class="form-field"><label>Min Slot Gap (mm)</label><input type="number" id="wb-con-gap" step="0.5" min="2" max="30"></div>
+                  <div class="form-field"><label>Min Clearance (mm)</label><input type="number" id="wb-con-clr" step="0.5" min="1" max="30"></div>
+                  <div class="form-field"><label>Min TE Thick (mm)</label><input type="number" id="wb-con-te" step="0.1" min="0.5" max="10"></div>
+                  <div class="form-field"><label>Min AoA Step (°)</label><input type="number" id="wb-con-aoa" step="1" min="0" max="25"></div>
+                  <div class="form-field"><label>Min Spar Thick (mm)</label><input type="number" id="wb-con-spar" step="1" min="2" max="40"></div>
+                  <div class="form-field"><label>Box Margin (mm)</label><input type="number" id="wb-con-boxm" step="0.5" min="0" max="20"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 5: SAVE, CAD EXPORT & RAPIDFOAM CASE -->
+            <div class="builder-pane" id="bpane-export">
+              <div class="card">
+                <h4>Save Wing as Study Preset</h4>
+                <div class="form-grid">
+                  <div class="form-field">
+                    <label>Study Name</label>
+                    <input type="text" id="wb-study-name" value="">
+                  </div>
+                  <div class="form-field">
+                    <label>Save Filename (.json)</label>
+                    <input type="text" id="wb-save-filename" placeholder="my_wing_v2.json">
+                  </div>
+                </div>
+                <div class="toolbar-row" style="margin-top:8px; justify-content:space-between;">
+                  <button class="btn btn-xs" id="btn-reset-params">Revert to Saved</button>
+                  <div class="toolbar-row">
+                    <button class="btn btn-primary btn-sm" id="btn-save-study-as">Save &amp; Sync Study</button>
+                  </div>
+                </div>
+                <p class="field-hint" style="margin-top:6px;">
+                  Automatically updates optimization bounds in Tab 2 to match any added/removed elements.
+                </p>
+              </div>
+
+              <div class="card">
+                <h4>CAD &amp; Comparison</h4>
+                <div class="toolbar-row">
+                  <button class="btn btn-primary" id="btn-download-zip">Download CAD .zip</button>
+                  <button class="btn" id="btn-add-designer-compare">+ Add to Compare</button>
+                  <button class="btn btn-success" id="btn-send-to-launcher">Study Launcher &rarr;</button>
+                </div>
+                <p class="field-hint" style="margin-top:7px;" id="step-capability-note">
+                  Includes watertight STLs + design.json (and SolidWorks .step when build123d is installed).
+                </p>
+              </div>
+
+              <div class="card">
+                <h4>RapidFOAM Single-Case Export</h4>
                 <div class="form-grid">
                   <div class="form-field">
                     <label>Output Folder (under runs/)</label>
@@ -186,20 +445,8 @@
                     </select>
                   </div>
                 </div>
-                <button class="btn btn-primary" id="btn-build-case">Build RapidFOAM Case</button>
+                <button class="btn btn-primary" id="btn-build-case" style="margin-top:8px;">Build RapidFOAM Case</button>
               </div>
-            </details>
-
-            <div class="card" style="margin-top:10px;">
-              <h4>Quick Actions</h4>
-              <div class="toolbar-row">
-                <button class="btn btn-primary" id="btn-download-zip">Download CAD .zip</button>
-                <button class="btn" id="btn-add-designer-compare">+ Add to Compare</button>
-                <button class="btn btn-success" id="btn-send-to-launcher">Send to Launcher &rarr;</button>
-              </div>
-              <p class="field-hint" style="margin-top:7px;" id="step-capability-note">
-                Includes watertight STLs + design.json (and SolidWorks .step when build123d is installed).
-              </p>
             </div>
           </div>
         </div>
@@ -213,13 +460,23 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Design Space Bounds &amp; Feasibility Pre-Check</h3>
-            <button class="btn btn-primary btn-xs" id="btn-check-feasibility">Check Bounds (128 Sobol)</button>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor-2">Edit Study JSON</button>
+              <button class="btn btn-primary btn-xs" id="btn-check-feasibility">Check Bounds (128 Sobol)</button>
+            </div>
           </div>
           <div class="panel-body">
             <div id="feasibility-result-bar" style="display:none; margin-bottom:10px;" class="card"></div>
+            <div class="toolbar-row" style="margin-bottom:8px; justify-content:space-between;">
+              <div class="toolbar-row" style="flex:1;">
+                <select id="bounds-add-var-select" style="flex:1; max-width:240px;"></select>
+                <button class="btn btn-xs" id="btn-bounds-add-var">+ Add Variable</button>
+              </div>
+              <button class="btn btn-xs" id="btn-bounds-save" title="Save updated bounds into active study JSON">Save Bounds</button>
+            </div>
             <table class="data-table">
               <thead>
-                <tr><th>Variable</th><th>Min</th><th>Max</th></tr>
+                <tr><th>Variable</th><th>Min</th><th>Max</th><th style="width:32px;"></th></tr>
               </thead>
               <tbody id="bounds-table-body"></tbody>
             </table>
@@ -549,12 +806,55 @@
     </div>
   </div>
 
+  <!-- Study JSON Editor Modal -->
+  <div class="modal-backdrop" id="json-modal">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <div class="toolbar-row">
+          <h3 style="font-family:var(--font-brand);">Study JSON Editor</h3>
+          <span class="badge badge-info" id="json-active-file-badge">rear_wing_3elem.json</span>
+        </div>
+        <div class="toolbar-row">
+          <label class="btn btn-xs" for="json-import-file">Import .json</label>
+          <input type="file" id="json-import-file" accept=".json" style="display:none;">
+          <button class="btn btn-xs" id="btn-json-download">Download</button>
+          <button class="btn btn-xs" id="btn-json-format">Format</button>
+          <button class="btn btn-secondary btn-xs" id="btn-json-validate">Validate</button>
+          <button class="btn btn-ghost btn-xs" id="btn-close-json">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="json-status-bar" id="json-status-bar">
+          <div class="toolbar-row">
+            <span class="badge badge-info" id="json-schema-badge">Ready</span>
+            <span class="muted mono" id="json-status-msg">Edit elements, airfoils, rules_box, design_space, or CFD settings directly.</span>
+          </div>
+          <span class="muted mono" id="json-summary-counts"></span>
+        </div>
+        <textarea class="json-editor" id="json-editor-textarea" spellcheck="false"></textarea>
+        <div class="toolbar-row" style="justify-content:space-between;">
+          <div class="toolbar-row">
+            <label class="muted">Save as filename:</label>
+            <input type="text" id="json-save-filename" style="width:230px;" placeholder="my_rear_wing.json">
+            <button class="btn btn-danger btn-xs" id="btn-json-delete" title="Delete custom study preset">Delete</button>
+          </div>
+          <div class="toolbar-row">
+            <button class="btn btn-xs" id="btn-json-sync-hpc" title="Upload study JSON to connected HPC cluster">Sync to HPC</button>
+            <button class="btn" id="btn-json-cancel">Close</button>
+            <button class="btn btn-primary" id="btn-json-save">Save &amp; Reload Study</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-container"></div>
 
   <script src="js/designer2d.js"></script>
   <script src="js/viewer3d.js"></script>
   <script src="js/pareto.js"></script>
   <script src="js/compare.js"></script>
+  <script src="js/wing_builder.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -105,3 +105,126 @@ def test_studio_feasibility_check_compare_and_cluster_status() -> None:
     assert len(cmp["candidates"]) == 2
     assert cmp["candidates"][0]["lap_time_J"] == pytest.approx(60.0)
     assert len(cmp["candidates"][1]["elements"]) == 3
+
+
+def test_studio_json_editor_validate_save_delete() -> None:
+    import json
+    from fastapi import HTTPException
+    from rapidwing.web.routers.designer import (
+        StudyJsonRequest,
+        StudySaveRequest,
+        delete_study_json,
+        list_studies,
+        save_study_json,
+        validate_study_json,
+    )
+    from rapidwing.web.state import STUDIES_DIR
+
+    base_path = STUDIES_DIR / "rear_wing_3elem.json"
+    raw_valid = base_path.read_text(encoding="utf-8")
+
+    # 1. Valid study JSON passes both schema & midpoint geometry checks
+    vres = validate_study_json(StudyJsonRequest(raw_json=raw_valid))
+    assert vres["schema_valid"] is True
+    assert vres["geometry_valid"] is True
+    assert vres["n_elements"] == 3
+    assert vres["n_design_vars"] >= 1
+
+    # 2. Malformed JSON syntax raises HTTP 400
+    with pytest.raises(HTTPException) as exc_syn:
+        validate_study_json(StudyJsonRequest(raw_json="{ invalid json"))
+    assert exc_syn.value.status_code == 400
+    assert "syntax error" in exc_syn.value.detail.lower()
+
+    # 3. Invalid StudyConfig schema raises HTTP 400
+    with pytest.raises(HTTPException) as exc_sch:
+        validate_study_json(StudyJsonRequest(raw_json='{"study_name": "broken"}'))
+    assert exc_sch.value.status_code == 400
+
+    # 4. Save custom study, verify it appears in list_studies, then delete it
+    tmp_name = "_pytest_custom_study.json"
+    tmp_path = STUDIES_DIR / tmp_name
+    try:
+        cfg = json.loads(raw_valid)
+        cfg["study_name"] = "pytest_custom_rear"
+        sres = save_study_json(
+            StudySaveRequest(filename=tmp_name, raw_json=json.dumps(cfg))
+        )
+        assert sres["ok"] is True
+        assert sres["file"] == tmp_name
+        assert tmp_path.is_file()
+
+        files = {s["file"] for s in list_studies()["studies"]}
+        assert tmp_name in files
+
+        dres = delete_study_json(tmp_name)
+        assert dres["ok"] is True
+        assert not tmp_path.exists()
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+    # 5. Built-in presets cannot be deleted
+    with pytest.raises(HTTPException) as exc_prot:
+        delete_study_json("rear_wing_3elem.json")
+    assert exc_prot.value.status_code == 400
+    assert "cannot be deleted" in exc_prot.value.detail.lower()
+
+
+def test_studio_live_wing_builder_add_delete_elements_and_airfoil_upload() -> None:
+    import json
+    from rapidwing.web.routers.designer import (
+        AirfoilUploadRequest,
+        DesignPreviewRequest,
+        preview_design,
+        preview_stl_bundle,
+        upload_airfoil_dat,
+    )
+    from rapidwing.web.state import AIRFOILS_DIR, STUDIES_DIR
+
+    cfg = json.loads((STUDIES_DIR / "rear_wing_3elem.json").read_text(encoding="utf-8"))
+
+    # 1. Dynamically add a 4th element in-memory (no disk write needed)
+    cfg4 = json.loads(json.dumps(cfg))
+    cfg4["elements"].append(
+        {
+            "name": "flap3",
+            "airfoil": "e423",
+            "chord": 0.11,
+            "aoa_deg": 66.0,
+            "slot_gap": 0.012,
+            "slot_overlap": 0.006,
+            "te_thickness_mm": 1.5,
+            "min_spar_thickness_mm": 8.0,
+        }
+    )
+    prev4 = preview_design(
+        DesignPreviewRequest(
+            study_config=cfg4,
+            params={"flap3.aoa_deg": 66.0, "flap3.slot_gap": 0.012, "flap3.slot_overlap": 0.006},
+        )
+    )
+    assert len(prev4["elements"]) == 4
+    assert prev4["elements"][3]["name"] == "flap3"
+    assert prev4["elements"][3]["overlap_seg"] is not None
+
+    # 2. Dynamically remove elements down to 2 elements + disable endplate -> valid 3D STL
+    cfg2 = json.loads(json.dumps(cfg))
+    cfg2["elements"] = cfg2["elements"][:2]
+    cfg2["endplate"]["enabled"] = False
+    bundle2 = preview_stl_bundle(DesignPreviewRequest(study_config=cfg2))
+    assert set(bundle2["parts"].keys()) == {"mainplane", "flap1"}
+    assert all(p["watertight"] for p in bundle2["parts"].values())
+
+    # 3. Upload custom .dat airfoil and clean up
+    sample_dat = (AIRFOILS_DIR / "s1223.dat").read_text(encoding="utf-8")
+    tmp_af_name = "pytest_custom_af"
+    tmp_af_path = AIRFOILS_DIR / f"{tmp_af_name}.dat"
+    try:
+        up = upload_airfoil_dat(AirfoilUploadRequest(name=f"{tmp_af_name}.dat", content=sample_dat))
+        assert up["ok"] is True
+        assert tmp_af_name in up["airfoils"]
+        assert up["max_thickness_pct"] > 5.0
+    finally:
+        if tmp_af_path.exists():
+            tmp_af_path.unlink()

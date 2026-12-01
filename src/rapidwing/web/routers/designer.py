@@ -24,7 +24,7 @@ from rapidwing.cad.stl_builder import (
     export_wing_stls,
 )
 from rapidwing.cfd.rapidfoam_adapter import generate_case
-from rapidwing.geometry.airfoil import list_airfoils
+from rapidwing.geometry.airfoil import build_airfoil_curve, list_airfoils
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.multipoint import (
     apply_braking_dive,
@@ -40,6 +40,7 @@ router = APIRouter(prefix="/api", tags=["designer"])
 
 class DesignPreviewRequest(BaseModel):
     study_file: str = "rear_wing_3elem.json"
+    study_config: dict[str, Any] | None = None
     params: dict[str, float] = Field(default_factory=dict)
     attitude: Literal["nominal", "drs_open", "braking_dive"] = "nominal"
     station_index: int = 0
@@ -49,12 +50,75 @@ class DesignPreviewRequest(BaseModel):
     dive_pitch_deg: float = 1.0
 
 
+class AirfoilUploadRequest(BaseModel):
+    name: str
+    content: str
+
+
 class ExportCaseRequest(DesignPreviewRequest):
     out_name: str = "studio_design"
     fidelity: Literal["fast", "standard", "fine"] = "fast"
     reconstruct: Literal["none", "latest", "all"] = "none"
     build_case: bool = True
     combined_stl: bool = True
+
+
+class StudyJsonRequest(BaseModel):
+    raw_json: str
+
+
+class StudySaveRequest(BaseModel):
+    filename: str
+    raw_json: str
+    overwrite: bool = True
+
+
+class StudySyncHpcRequest(BaseModel):
+    filename: str
+
+
+_PROTECTED_STUDIES = {"rear_wing_3elem.json", "front_wing_ground.json"}
+
+
+def _safe_study_filename(raw: str) -> str:
+    stem = Path(raw.strip()).name
+    if not stem:
+        raise HTTPException(status_code=400, detail="Study filename cannot be empty")
+    if not stem.lower().endswith(".json"):
+        stem = f"{stem}.json"
+    safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in stem)
+    if safe.startswith(".") or ".." in safe or "/" in safe or "\\" in safe:
+        raise HTTPException(status_code=400, detail=f"Invalid study filename: {raw!r}")
+    return safe
+
+
+def _parse_and_validate_study_json(raw_json: str) -> tuple[dict[str, Any], StudyConfig]:
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"JSON syntax error at line {exc.lineno}, col {exc.colno}: {exc.msg}",
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Study JSON root must be an object {...}")
+    try:
+        study = StudyConfig.from_dict(parsed)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"StudyConfig schema error: {exc}") from exc
+    for idx, el in enumerate(study.elements):
+        if idx > 0:
+            has_gap = el.slot_gap is not None or f"{el.name}.slot_gap" in study.design_space
+            has_ov = el.slot_overlap is not None or f"{el.name}.slot_overlap" in study.design_space
+            if not (has_gap and has_ov):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Downstream element {el.name!r} requires slot_gap and slot_overlap "
+                        f"(set them on the element or in design_space, or use '+ Add Flap' in Wing Builder)"
+                    ),
+                )
+    return parsed, study
 
 
 def resolve_study_path(study_file: str) -> Path:
@@ -68,7 +132,13 @@ def resolve_study_path(study_file: str) -> Path:
 
 
 def _build_design_from_request(req: DesignPreviewRequest) -> tuple[StudyConfig, WingDesign, Any]:
-    study = StudyConfig.from_json(resolve_study_path(req.study_file))
+    if req.study_config is not None:
+        try:
+            study = StudyConfig.from_dict(req.study_config)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid wing configuration: {exc}") from exc
+    else:
+        study = StudyConfig.from_json(resolve_study_path(req.study_file))
     design = study.build_design(req.params, name=f"{study.study_name}_preview")
 
     if req.airfoil_overrides:
@@ -120,11 +190,150 @@ def list_studies() -> dict[str, Any]:
     }
 
 
+@router.post("/studies/validate")
+def validate_study_json(req: StudyJsonRequest) -> dict[str, Any]:
+    """Validate raw JSON syntax, StudyConfig schema, and midpoint WingGeometry constraints."""
+    parsed, study = _parse_and_validate_study_json(req.raw_json)
+    formatted = json.dumps(parsed, indent=2) + "\n"
+    try:
+        design = study.build_design()
+        geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+        vres = validate_wing_geometry(geom, study.constraints)
+        return {
+            "schema_valid": True,
+            "geometry_valid": vres.valid,
+            "study_name": study.study_name,
+            "wing_type": study.wing_type,
+            "n_elements": len(study.elements),
+            "n_design_vars": len(study.design_space),
+            "metrics": {k: round(float(v), 3) for k, v in vres.metrics.items()},
+            "violations": [
+                {"code": v.code, "message": v.message} for v in vres.violations
+            ],
+            "formatted_json": formatted,
+        }
+    except Exception as exc:
+        return {
+            "schema_valid": True,
+            "geometry_valid": False,
+            "study_name": study.study_name,
+            "wing_type": study.wing_type,
+            "n_elements": len(study.elements),
+            "n_design_vars": len(study.design_space),
+            "metrics": {},
+            "violations": [{"code": "geometry_error", "message": str(exc)}],
+            "formatted_json": formatted,
+        }
+
+
+@router.post("/studies/save")
+def save_study_json(req: StudySaveRequest) -> dict[str, Any]:
+    """Validate and save a study JSON into ``studies/<filename>``."""
+    fname = _safe_study_filename(req.filename)
+    parsed, study = _parse_and_validate_study_json(req.raw_json)
+    STUDIES_DIR.mkdir(parents=True, exist_ok=True)
+    target = STUDIES_DIR / fname
+    if target.exists() and not req.overwrite:
+        raise HTTPException(status_code=409, detail=f"Study {fname!r} already exists")
+    formatted = json.dumps(parsed, indent=2) + "\n"
+    target.write_text(formatted, encoding="utf-8")
+    return {
+        "ok": True,
+        "file": fname,
+        "path": str(target),
+        "study_name": study.study_name,
+        "wing_type": study.wing_type,
+        "formatted_json": formatted,
+    }
+
+
+@router.delete("/studies/{filename}")
+def delete_study_json(filename: str) -> dict[str, Any]:
+    """Delete a custom study JSON from ``studies/`` (built-in presets are protected)."""
+    fname = _safe_study_filename(filename)
+    if fname in _PROTECTED_STUDIES:
+        raise HTTPException(status_code=400, detail=f"Built-in preset {fname!r} cannot be deleted")
+    target = STUDIES_DIR / fname
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Study not found: {fname}")
+    target.unlink()
+    return {"ok": True, "deleted": fname}
+
+
+@router.post("/studies/sync-hpc")
+def sync_study_to_hpc(req: StudySyncHpcRequest) -> dict[str, Any]:
+    """Upload a local ``studies/<filename>`` directly to the connected HPC cluster."""
+    from rapidwing.web.state import studio_state
+
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH before syncing study JSON")
+    fname = _safe_study_filename(req.filename)
+    local_path = STUDIES_DIR / fname
+    if not local_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Local study not found: {fname}")
+
+    ssh = studio_state.get_ssh_client()
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    remote_studies = f"{root}/studies"
+    remote_path = f"{remote_studies}/{fname}"
+    ssh.ensure_remote_dir(remote_studies)
+    ssh.upload_file(local_path, remote_path)
+    return {"ok": True, "local": str(local_path), "remote": remote_path}
+
+
+@router.post("/airfoils/upload")
+def upload_airfoil_dat(req: AirfoilUploadRequest) -> dict[str, Any]:
+    """Validate and save a custom Selig/Lednicer .dat airfoil into ``airfoils/``."""
+    stem = Path(req.name.strip()).stem
+    safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in stem).strip("_").lower()
+    if not safe:
+        raise HTTPException(status_code=400, detail="Airfoil name cannot be empty")
+    text = req.content.strip() + "\n"
+    if len(text) < 20:
+        raise HTTPException(status_code=400, detail="Airfoil .dat content is too short")
+
+    AIRFOILS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        tmp_path = Path(td) / f"{safe}.dat"
+        tmp_path.write_text(text, encoding="utf-8")
+        try:
+            curve = build_airfoil_curve(AirfoilSpec(name=str(tmp_path)), chord=0.25, airfoil_dir=Path(td))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid airfoil .dat format: {exc}") from exc
+
+    target = AIRFOILS_DIR / f"{safe}.dat"
+    target.write_text(text, encoding="utf-8")
+    return {
+        "ok": True,
+        "name": safe,
+        "path": str(target),
+        "max_thickness_pct": round(curve.max_thickness_rel * 100.0, 2),
+        "airfoils": list_airfoils(AIRFOILS_DIR),
+    }
+
+
 @router.post("/design/preview")
 def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
     """Build WingGeometry + run <15 ms rules gate and return 2D contours, gaps, and box data."""
     t0 = time.perf_counter()
-    study, design, constraints = _build_design_from_request(req)
+    try:
+        study, design, constraints = _build_design_from_request(req)
+    except HTTPException as exc:
+        rb = (req.study_config or {}).get("rules_box") if req.study_config else None
+        return {
+            "valid": False,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1e3, 2),
+            "design_hash": "invalid0",
+            "wing_type": (req.study_config or {}).get("wing_type", "rear"),
+            "attitude": req.attitude,
+            "rules_box": rb,
+            "keepout_boxes": [],
+            "constraints": {},
+            "error": str(exc.detail),
+            "violations": [{"code": "config_error", "message": str(exc.detail), "margin": 1.0}],
+            "metrics": {},
+            "elements": [],
+        }
     try:
         geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
         vres = validate_wing_geometry(geom, constraints)
@@ -137,6 +346,7 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
             "attitude": req.attitude,
             "rules_box": design.rules_box.to_dict(),
             "keepout_boxes": [b.to_dict() for b in design.keepout_boxes],
+            "constraints": constraints.to_dict(),
             "error": str(exc),
             "violations": [{"code": "geometry_error", "message": str(exc), "margin": 1.0}],
             "metrics": {},
@@ -149,6 +359,7 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
     elems_out: list[dict[str, Any]] = []
     for idx, el in enumerate(st.elements):
         slot_arrow = None
+        overlap_seg = None
         if idx > 0 and el.slot_gap_actual_m is not None:
             up_te = np.asarray(st.elements[idx - 1].te_zy, dtype=float)
             dists = np.linalg.norm(el.contour_zy - up_te[None, :], axis=1)
@@ -158,6 +369,13 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
                 "to_zy": [float(el.contour_zy[j, 0]), float(el.contour_zy[j, 1])],
                 "gap_mm": round(float(el.slot_gap_actual_m * 1e3), 2),
             }
+            if el.slot_overlap_m is not None:
+                overlap_seg = {
+                    "up_te_z": float(up_te[0]),
+                    "le_z": float(el.le_zy[0]),
+                    "y_ref": float(min(up_te[1], el.le_zy[1]) - 0.014),
+                    "overlap_mm": round(float(el.slot_overlap_m * 1e3), 2),
+                }
         elems_out.append(
             {
                 "name": el.name,
@@ -171,6 +389,7 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
                 "slot_gap_mm": round(el.slot_gap_actual_m * 1e3, 2) if el.slot_gap_actual_m is not None else None,
                 "slot_overlap_mm": round(el.slot_overlap_m * 1e3, 2) if el.slot_overlap_m is not None else None,
                 "slot_arrow": slot_arrow,
+                "overlap_seg": overlap_seg,
                 "contour_zy": [[round(float(z), 5), round(float(y), 5)] for z, y in el.contour_zy],
                 "has_gurney": el.gurney_zy is not None,
             }
@@ -187,12 +406,14 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
         "elapsed_ms": round((time.perf_counter() - t0) * 1e3, 2),
         "design_hash": design.content_hash(),
         "wing_type": design.wing_type,
+        "half_span": design.half_span,
         "attitude": req.attitude,
         "station_count": len(geom.stations),
         "station_xs": [round(s.x, 4) for s in geom.stations],
         "station_index": st_idx,
         "rules_box": geom.rules_box.to_dict(),
         "keepout_boxes": [b.to_dict() for b in geom.keepout_boxes],
+        "constraints": constraints.to_dict(),
         "domain_box": study.cfd.domain_box.to_dict(),
         "ground_mode": study.cfd.ground_mode,
         "endplate_zy": ep_zy,

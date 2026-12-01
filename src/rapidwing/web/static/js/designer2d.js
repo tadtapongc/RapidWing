@@ -8,6 +8,7 @@ const ELEMENT_COLORS = [
   { fill: 'rgba(52, 211, 153, 0.28)', stroke: '#34d399' },  // flap1 (emerald)
   { fill: 'rgba(244, 114, 182, 0.28)', stroke: '#f472b6' }, // flap2 (rose)
   { fill: 'rgba(251, 191, 36, 0.28)', stroke: '#fbbf24' },  // flap3 (amber)
+  { fill: 'rgba(167, 139, 250, 0.28)', stroke: '#a78bfa' }, // flap4 (violet)
 ];
 
 class Wing2DPanZoom {
@@ -175,7 +176,8 @@ function renderWing2DSVG(svgEl, preview) {
 
     const mz = 0.5 * (el.le_zy[0] + el.te_zy[0]);
     const my = 0.5 * (el.le_zy[1] + el.te_zy[1]);
-    parts.push(`<text x="${sx(mz).toFixed(1)}" y="${(sy(my)-12).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">${el.name} (${el.aoa_deg.toFixed(1)}°)</text>`);
+    const chordMm = (el.chord * 1000).toFixed(0);
+    parts.push(`<text x="${sx(mz).toFixed(1)}" y="${(sy(my)-12).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">${el.name} · ${chordMm}mm · ${el.aoa_deg.toFixed(1)}°</text>`);
 
     if (el.slot_arrow) {
       const a = el.slot_arrow.from_zy, b = el.slot_arrow.to_zy;
@@ -183,7 +185,17 @@ function renderWing2DSVG(svgEl, preview) {
       parts.push(`<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="#fde047" stroke-width="1.8"/>`);
       parts.push(`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.5" fill="#fde047"/>`);
       parts.push(`<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="2.5" fill="#fde047"/>`);
-      parts.push(`<text x="${((ax+bx)/2 + 8).toFixed(1)}" y="${((ay+by)/2 + 3).toFixed(1)}" fill="#fde047" font-family="JetBrains Mono, monospace" font-size="10">gap ${el.slot_arrow.gap_mm.toFixed(1)}mm</text>`);
+      const ovTxt = el.slot_overlap_mm != null ? ` / ov ${el.slot_overlap_mm.toFixed(1)}` : '';
+      parts.push(`<text x="${((ax+bx)/2 + 8).toFixed(1)}" y="${((ay+by)/2 + 3).toFixed(1)}" fill="#fde047" font-family="JetBrains Mono, monospace" font-size="9.5">gap ${el.slot_arrow.gap_mm.toFixed(1)}${ovTxt}mm</text>`);
+    }
+
+    if (el.overlap_seg && Math.abs(el.overlap_seg.overlap_mm) >= 0.5) {
+      const ox1 = sx(el.overlap_seg.up_te_z);
+      const ox2 = sx(el.overlap_seg.le_z);
+      const oy = sy(el.overlap_seg.y_ref);
+      parts.push(`<line x1="${ox1.toFixed(1)}" y1="${oy.toFixed(1)}" x2="${ox2.toFixed(1)}" y2="${oy.toFixed(1)}" stroke="rgba(148,163,184,0.65)" stroke-dasharray="2,2" stroke-width="1.2"/>`);
+      parts.push(`<line x1="${ox1.toFixed(1)}" y1="${(oy-4).toFixed(1)}" x2="${ox1.toFixed(1)}" y2="${(oy+4).toFixed(1)}" stroke="rgba(148,163,184,0.65)" stroke-width="1.2"/>`);
+      parts.push(`<line x1="${ox2.toFixed(1)}" y1="${(oy-4).toFixed(1)}" x2="${ox2.toFixed(1)}" y2="${(oy+4).toFixed(1)}" stroke="rgba(148,163,184,0.65)" stroke-width="1.2"/>`);
     }
   });
 

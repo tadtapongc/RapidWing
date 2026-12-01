@@ -6,6 +6,9 @@ const state = {
   studies: [],
   airfoils: [],
   currentStudy: null,
+  draftConfig: null,
+  gurneyHeightMm: 0.0,
+  draftDirty: false,
   params: {},
   airfoilOverrides: {},
   attitude: 'nominal',
@@ -19,6 +22,7 @@ const state = {
   panZoom2d: null,
   viewer3d: null,
   pareto: null,
+  wingBuilder: null,
   liveSyncTimer: null,
 };
 
@@ -74,91 +78,47 @@ function loadStudyPreset(studyFile) {
   const found = state.studies.find(s => s.file === studyFile) || state.studies[0];
   if (!found) return;
   state.currentStudy = found;
+  const norm = normalizeDraftConfig(found.config);
+  state.draftConfig = norm.cfg;
+  state.gurneyHeightMm = norm.gurneyHeightMm;
   state.airfoilOverrides = {};
   state.attitude = 'nominal';
   state.stationIndex = 0;
-
-  const ds = found.config.design_space || {};
-  state.params = {};
-  for (const [k, [lo, hi]] of Object.entries(ds)) {
-    state.params[k] = Number((0.5 * (lo + hi)).toFixed(5));
-  }
+  state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
 
   document.getElementById('export-case-name').value = `${found.study_name}_studio`;
   document.getElementById('opt-out-name').value = `${found.study_name}_opt`;
   document.getElementById('sweep-out-name').value = `sweep_${found.study_name}`;
 
-  renderSliders();
-  renderAirfoilControls();
+  if (state.wingBuilder) {
+    state.wingBuilder.markDirty(false);
+    state.wingBuilder.renderAll();
+  }
   renderBoundsTable();
   renderSweepParamSelect();
   syncAttitudeButtons();
   requestPreview();
 }
 
-function renderSliders() {
-  const container = document.getElementById('designer-sliders');
-  const ds = state.currentStudy.config.design_space || {};
-  container.innerHTML = '';
-
-  for (const [key, [lo, hi]] of Object.entries(ds)) {
-    const val = state.params[key] ?? 0.5 * (lo + hi);
-    const isMetersSmall = (hi - lo) <= 0.1;
-    const step = isMetersSmall ? 0.0005 : ((hi - lo) <= 2 ? 0.01 : 0.5);
-    const displayVal = isMetersSmall ? (val * 1000).toFixed(1) : val.toFixed(1);
-    const unitTitle = isMetersSmall ? 'mm (stored in m)' : (key.includes('deg') ? 'deg' : '');
-
-    const row = document.createElement('div');
-    row.className = 'slider-row';
-    row.innerHTML = `
-      <span class="slider-label" title="${key} (${unitTitle})">${key}</span>
-      <input type="range" min="${lo}" max="${hi}" step="${step}" value="${val}">
-      <input type="number" class="slider-num" step="${isMetersSmall ? 0.5 : step}" value="${displayVal}" title="${unitTitle}">
-    `;
-    const slider = row.querySelector('input[type="range"]');
-    const numInput = row.querySelector('input[type="number"]');
-
-    slider.addEventListener('input', () => {
-      const v = parseFloat(slider.value);
-      state.params[key] = v;
-      numInput.value = isMetersSmall ? (v * 1000).toFixed(1) : v.toFixed(1);
-      debouncedPreview();
+async function saveDraftStudy(filename) {
+  if (!state.draftConfig) return null;
+  const cleanName = (filename || (state.currentStudy ? state.currentStudy.file : 'custom_wing.json')).trim();
+  syncDesignSpaceWithDraft(state.draftConfig, state.gurneyHeightMm);
+  try {
+    const res = await api('/api/studies/save', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: cleanName,
+        raw_json: JSON.stringify(state.draftConfig, null, 2),
+        overwrite: true,
+      }),
     });
-
-    numInput.addEventListener('change', () => {
-      const raw = parseFloat(numInput.value);
-      if (!Number.isFinite(raw)) return;
-      const v = isMetersSmall ? raw / 1000.0 : raw;
-      const clamped = Math.max(lo, Math.min(hi, v));
-      state.params[key] = clamped;
-      slider.value = clamped;
-      numInput.value = isMetersSmall ? (clamped * 1000).toFixed(1) : clamped.toFixed(1);
-      requestPreview();
-    });
-
-    container.appendChild(row);
-  }
-}
-
-function renderAirfoilControls() {
-  const box = document.getElementById('designer-airfoil-controls');
-  box.innerHTML = '';
-  for (const el of (state.currentStudy.config.elements || [])) {
-    const currentAf = typeof el.airfoil === 'string' ? el.airfoil : (el.airfoil.name || 's1223');
-    const row = document.createElement('div');
-    row.className = 'toolbar-row';
-    row.style.justifyContent = 'space-between';
-    row.innerHTML = `
-      <span class="mono">${el.name} (c=${(el.chord * 1000).toFixed(0)}mm)</span>
-      <select data-elem="${el.name}">
-        ${state.airfoils.map(a => `<option value="${a}" ${a === currentAf ? 'selected' : ''}>${a}</option>`).join('')}
-      </select>
-    `;
-    row.querySelector('select').addEventListener('change', (e) => {
-      state.airfoilOverrides[el.name] = e.target.value;
-      requestPreview();
-    });
-    box.appendChild(row);
+    await reloadStudiesList(res.file);
+    toast(`Saved wing study: studies/${res.file}`, 'ok');
+    return res;
+  } catch (err) {
+    toast(`Save failed: ${err.message}`, 'err');
+    return null;
   }
 }
 
@@ -169,12 +129,14 @@ function syncAttitudeButtons() {
 }
 
 async function requestPreview() {
-  if (!state.currentStudy) return;
+  if (!state.currentStudy || !state.draftConfig) return;
   try {
+    state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
     const data = await api('/api/design/preview', {
       method: 'POST',
       body: JSON.stringify({
         study_file: state.currentStudy.file,
+        study_config: state.draftConfig,
         params: state.params,
         attitude: state.attitude,
         station_index: state.stationIndex,
@@ -183,12 +145,13 @@ async function requestPreview() {
     });
     state.lastPreview = data;
     renderWing2DSVG(document.getElementById('svg-2d-canvas'), data);
+    if (state.wingBuilder) state.wingBuilder.renderRulesChecklist(data);
 
     // Update station dropdown for multi-station wings
     const stSel = document.getElementById('designer-station-select');
-    if (data.station_count > 2) {
+    if (data.station_count > 2 || (state.draftConfig.stations && state.draftConfig.stations.length >= 2)) {
       stSel.style.display = 'inline-block';
-      stSel.innerHTML = (data.station_xs || []).map((x, i) => `<option value="${i}" ${i === data.station_index ? 'selected' : ''}>Station ${i} (x=${x.toFixed(2)}m)</option>`).join('');
+      stSel.innerHTML = (data.station_xs || []).map((x, i) => `<option value="${i}" ${i === data.station_index ? 'selected' : ''}>Station ${i} (x=${(x * 1000).toFixed(0)}mm)</option>`).join('');
     } else {
       stSel.style.display = 'none';
     }
@@ -213,15 +176,17 @@ async function requestPreview() {
   }
 }
 
-const debouncedPreview = debounce(requestPreview, 60);
+const debouncedPreview = debounce(requestPreview, 55);
 
 async function refresh3DView() {
-  if (!state.currentStudy) return;
+  if (!state.currentStudy || !state.draftConfig) return;
   try {
+    state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
     const bundle = await api('/api/design/stl-bundle', {
       method: 'POST',
       body: JSON.stringify({
         study_file: state.currentStudy.file,
+        study_config: state.draftConfig,
         params: state.params,
         attitude: state.attitude,
         airfoil_overrides: state.airfoilOverrides,
@@ -264,12 +229,14 @@ function renderPartChips(bundle) {
   }
 }
 
-async function downloadDesignZip(studyFile, params, attitude = 'nominal', airfoilOverrides = {}) {
+async function downloadDesignZip(studyFile, params, attitude = 'nominal', airfoilOverrides = {}, studyConfig = null) {
   try {
+    const payload = { study_file: studyFile, params, attitude, airfoil_overrides: airfoilOverrides };
+    if (studyConfig) payload.study_config = studyConfig;
     const res = await fetch('/api/design/download-zip', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ study_file: studyFile, params, attitude, airfoil_overrides: airfoilOverrides }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     const blob = await res.blob();
@@ -287,17 +254,44 @@ async function downloadDesignZip(studyFile, params, attitude = 'nominal', airfoi
 
 // ==================== STUDY & LAUNCHER (TAB 2) ====================
 function renderBoundsTable() {
+  const cfg = state.draftConfig || (state.currentStudy ? state.currentStudy.config : null);
+  if (!cfg) return;
   const tbody = document.getElementById('bounds-table-body');
-  const ds = state.currentStudy.config.design_space || {};
+  const ds = cfg.design_space || {};
   tbody.innerHTML = '';
+
   for (const [k, [lo, hi]] of Object.entries(ds)) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${k}</td>
-      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="lo" value="${lo}" style="width:95px;"></td>
-      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="hi" value="${hi}" style="width:95px;"></td>
+      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="lo" value="${lo}" style="width:92px;"></td>
+      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="hi" value="${hi}" style="width:92px;"></td>
+      <td><button class="btn btn-danger btn-xs" data-bound-del="${k}" title="Remove variable from optimization">&times;</button></td>
     `;
+    tr.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('change', () => {
+        const v = parseFloat(inp.value);
+        if (!Number.isFinite(v)) return;
+        ds[k][inp.dataset.boundSide === 'lo' ? 0 : 1] = v;
+        if (state.wingBuilder) state.wingBuilder.markDirty(true);
+      });
+    });
+    tr.querySelector('[data-bound-del]').addEventListener('click', () => {
+      delete ds[k];
+      if (state.wingBuilder) state.wingBuilder.markDirty(true);
+      renderBoundsTable();
+      renderSweepParamSelect();
+    });
     tbody.appendChild(tr);
+  }
+
+  // Populate "+ Add Variable" dropdown with unused wing parameters
+  const addSel = document.getElementById('bounds-add-var-select');
+  if (addSel) {
+    const candidates = listAvailableOptimizationVars(cfg).filter(v => !(v.key in ds));
+    addSel.innerHTML = candidates.length
+      ? candidates.map(v => `<option value="${v.key}">${v.label} (${v.key})</option>`).join('')
+      : '<option value="">All wing variables added</option>';
   }
 }
 
@@ -312,8 +306,10 @@ function readDesignSpaceFromBoundsTable() {
 }
 
 function renderSweepParamSelect() {
+  const cfg = state.draftConfig || (state.currentStudy ? state.currentStudy.config : null);
+  if (!cfg) return;
   const sel = document.getElementById('sweep-param-select');
-  const keys = Object.keys(state.currentStudy.config.design_space || {});
+  const keys = Object.keys(cfg.design_space || {});
   sel.innerHTML = keys.map(k => `<option value="${k}" ${k === 'flap2.aoa_deg' ? 'selected' : ''}>${k}</option>`).join('');
 }
 
@@ -550,6 +546,129 @@ async function refreshCompareView() {
   }
 }
 
+// ==================== STUDY JSON EDITOR MODAL ====================
+const PROTECTED_STUDIES = new Set(['rear_wing_3elem.json', 'front_wing_ground.json']);
+
+async function reloadStudiesList(selectFile = null) {
+  const init = await api('/api/studies');
+  state.studies = init.studies || [];
+  state.airfoils = init.airfoils || [];
+  const sel = document.getElementById('study-preset-select');
+  sel.innerHTML = state.studies
+    .map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`)
+    .join('');
+  if (init.capabilities && init.capabilities.build123d) {
+    const note = document.getElementById('step-capability-note');
+    if (note) {
+      note.textContent = 'build123d detected: CAD .zip includes smooth NURBS SolidWorks .step + watertight STLs.';
+    }
+  }
+  const target = (selectFile && state.studies.some(s => s.file === selectFile))
+    ? selectFile
+    : (state.studies[0] ? state.studies[0].file : null);
+  if (target) {
+    sel.value = target;
+    loadStudyPreset(target);
+  }
+}
+
+function setJsonStatus(badgeClass, badgeText, msgText, countsText = '') {
+  const badge = document.getElementById('json-schema-badge');
+  badge.className = `badge ${badgeClass}`;
+  badge.textContent = badgeText;
+  document.getElementById('json-status-msg').textContent = msgText;
+  if (countsText !== null) {
+    document.getElementById('json-summary-counts').textContent = countsText;
+  }
+}
+
+function openJsonEditor() {
+  if (!state.currentStudy) return;
+  const modal = document.getElementById('json-modal');
+  const ta = document.getElementById('json-editor-textarea');
+  const fname = state.currentStudy.file;
+  const cfg = state.draftConfig || state.currentStudy.config;
+
+  ta.value = JSON.stringify(cfg, null, 2) + '\n';
+  document.getElementById('json-active-file-badge').textContent = fname;
+  document.getElementById('json-save-filename').value = fname;
+
+  const delBtn = document.getElementById('btn-json-delete');
+  const isProtected = PROTECTED_STUDIES.has(fname);
+  delBtn.style.display = isProtected ? 'none' : 'inline-flex';
+  delBtn.disabled = isProtected;
+
+  const syncBtn = document.getElementById('btn-json-sync-hpc');
+  syncBtn.disabled = !state.sshConnected;
+  syncBtn.title = state.sshConnected
+    ? 'Save & upload study JSON to connected HPC cluster'
+    : 'Connect to Cluster SSH first to sync study JSON';
+
+  setJsonStatus('badge-info', 'Validating...', 'Checking StudyConfig schema and midpoint geometry...', '');
+  modal.classList.add('open');
+  validateJsonInEditor(false);
+}
+
+async function validateJsonInEditor(formatOnSuccess = false) {
+  const ta = document.getElementById('json-editor-textarea');
+  try {
+    const res = await api('/api/studies/validate', {
+      method: 'POST',
+      body: JSON.stringify({ raw_json: ta.value }),
+    });
+    if (formatOnSuccess && res.formatted_json) {
+      ta.value = res.formatted_json;
+    }
+    const counts = `${res.wing_type} · ${res.n_elements} elem · ${res.n_design_vars} vars`;
+    if (res.geometry_valid) {
+      const m = res.metrics || {};
+      const gapTxt = m.min_slot_gap_mm != null ? `min gap ${m.min_slot_gap_mm} mm` : 'midpoint OK';
+      setJsonStatus('badge-valid', 'VALID', `Schema & midpoint geometry valid (${gapTxt})`, counts);
+    } else {
+      const firstV = (res.violations && res.violations[0])
+        ? `${res.violations[0].code}: ${res.violations[0].message}`
+        : 'Midpoint geometry violates rules gate';
+      setJsonStatus('badge-warn', 'SCHEMA OK · GEOM WARN', firstV, counts);
+    }
+    return res;
+  } catch (err) {
+    setJsonStatus('badge-invalid', 'INVALID', err.message, '');
+    return null;
+  }
+}
+
+async function saveJsonFromEditor({ closeAfter = true } = {}) {
+  const ta = document.getElementById('json-editor-textarea');
+  const rawName = document.getElementById('json-save-filename').value.trim();
+  if (!rawName) {
+    toast('Enter a filename (e.g. my_rear_wing.json)', 'err');
+    return null;
+  }
+  try {
+    const res = await api('/api/studies/save', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: rawName,
+        raw_json: ta.value,
+        overwrite: true,
+      }),
+    });
+    if (res.formatted_json) ta.value = res.formatted_json;
+    document.getElementById('json-active-file-badge').textContent = res.file;
+    document.getElementById('json-save-filename').value = res.file;
+    await reloadStudiesList(res.file);
+    toast(`Saved study: studies/${res.file}`, 'ok');
+    if (closeAfter) {
+      document.getElementById('json-modal').classList.remove('open');
+    }
+    return res;
+  } catch (err) {
+    setJsonStatus('badge-invalid', 'SAVE FAILED', err.message, '');
+    toast(`Save failed: ${err.message}`, 'err');
+    return null;
+  }
+}
+
 // ==================== CLUSTER SSH MODAL ====================
 async function syncClusterStatus() {
   try {
@@ -558,6 +677,8 @@ async function syncClusterStatus() {
     const dot = document.getElementById('cluster-dot');
     const lbl = document.getElementById('cluster-label');
     const disc = document.getElementById('btn-ssh-disconnect');
+    const syncBtn = document.getElementById('btn-json-sync-hpc');
+    if (syncBtn) syncBtn.disabled = !state.sshConnected;
     if (st.connected) {
       dot.className = 'status-dot connected';
       lbl.textContent = `${st.username}@${st.host}`;
@@ -575,6 +696,18 @@ async function initStudio() {
   state.panZoom2d = new Wing2DPanZoom(document.getElementById('svg-2d-canvas'));
   state.viewer3d = new Wing3DViewer('viewer-3d-canvas');
   state.pareto = new ParetoExplorer(showTrialInspector);
+  state.wingBuilder = new WingBuilderUI(state, {
+    onChange: (immediate) => {
+      if (immediate) {
+        renderBoundsTable();
+        renderSweepParamSelect();
+        requestPreview();
+      } else {
+        debouncedPreview();
+      }
+    },
+    onSave: (filename) => saveDraftStudy(filename),
+  });
 
   // Tab bindings
   document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -699,13 +832,14 @@ async function initStudio() {
 
   document.getElementById('designer-station-select').addEventListener('change', (e) => {
     state.stationIndex = Number(e.target.value);
+    if (state.wingBuilder) state.wingBuilder.renderStationsTable();
     requestPreview();
   });
 
   document.getElementById('study-preset-select').addEventListener('change', (e) => loadStudyPreset(e.target.value));
   document.getElementById('btn-reset-params').addEventListener('click', () => loadStudyPreset(state.currentStudy.file));
   document.getElementById('btn-download-zip').addEventListener('click', () => {
-    downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides);
+    downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides, state.draftConfig);
   });
   document.getElementById('btn-add-designer-compare').addEventListener('click', () => {
     addToCompare(`Designer (${state.attitude})`, state.params);
@@ -718,6 +852,7 @@ async function initStudio() {
         method: 'POST',
         body: JSON.stringify({
           study_file: state.currentStudy.file,
+          study_config: state.draftConfig,
           params: state.params,
           attitude: state.attitude,
           airfoil_overrides: state.airfoilOverrides,
@@ -735,6 +870,22 @@ async function initStudio() {
   // Tab 2 Launcher bindings
   document.getElementById('btn-check-feasibility').addEventListener('click', runFeasibilityCheck);
   document.getElementById('btn-refresh-jobs').addEventListener('click', refreshStudioJobs);
+  document.getElementById('btn-bounds-add-var').addEventListener('click', () => {
+    const sel = document.getElementById('bounds-add-var-select');
+    const key = sel && sel.value;
+    if (!key || !state.draftConfig) return;
+    const match = listAvailableOptimizationVars(state.draftConfig).find(v => v.key === key);
+    state.draftConfig.design_space[key] = match ? [...match.def] : [0, 1];
+    if (state.wingBuilder) state.wingBuilder.markDirty(true);
+    renderBoundsTable();
+    renderSweepParamSelect();
+    toast(`Added variable "${key}" to Design Space`, 'ok');
+  });
+  document.getElementById('btn-bounds-save').addEventListener('click', () => {
+    if (!state.draftConfig) return;
+    state.draftConfig.design_space = readDesignSpaceFromBoundsTable();
+    saveDraftStudy(state.currentStudy ? state.currentStudy.file : 'custom_wing.json');
+  });
 
   document.getElementById('btn-start-optimize').addEventListener('click', async () => {
     try {
@@ -796,12 +947,16 @@ async function initStudio() {
   });
 
   document.getElementById('btn-inspect-load-designer').addEventListener('click', () => {
-    if (!state.selectedTrial) return;
-    Object.assign(state.params, state.selectedTrial.params || {});
-    renderSliders();
+    if (!state.selectedTrial || !state.draftConfig) return;
+    const g = applyParamsToDraftConfig(state.draftConfig, state.selectedTrial.params || {});
+    if (g != null) state.gurneyHeightMm = g;
+    if (state.wingBuilder) {
+      state.wingBuilder.renderAll();
+      state.wingBuilder.markDirty(true);
+    }
     requestPreview();
     switchTab('tab-designer');
-    toast(`Loaded Trial #${state.selectedTrial.trial_id} into Wing Designer`, 'ok');
+    toast(`Loaded Trial #${state.selectedTrial.trial_id} into Wing Builder`, 'ok');
   });
 
   document.getElementById('btn-inspect-add-compare').addEventListener('click', () => {
@@ -839,6 +994,108 @@ async function initStudio() {
   document.getElementById('btn-ssh-cancel').addEventListener('click', () => sshModal.classList.remove('open'));
   document.getElementById('btn-close-log').addEventListener('click', () => document.getElementById('log-modal').classList.remove('open'));
 
+  // Study JSON Editor modal bindings
+  const jsonModal = document.getElementById('json-modal');
+  const jsonTa = document.getElementById('json-editor-textarea');
+  document.getElementById('btn-open-json-editor').addEventListener('click', openJsonEditor);
+  document.getElementById('btn-open-json-editor-2').addEventListener('click', openJsonEditor);
+  document.getElementById('btn-close-json').addEventListener('click', () => jsonModal.classList.remove('open'));
+  document.getElementById('btn-json-cancel').addEventListener('click', () => jsonModal.classList.remove('open'));
+
+  document.getElementById('btn-json-format').addEventListener('click', () => {
+    try {
+      const parsed = JSON.parse(jsonTa.value);
+      jsonTa.value = JSON.stringify(parsed, null, 2) + '\n';
+      setJsonStatus('badge-info', 'FORMATTED', 'JSON formatted (2-space indent). Click Validate or Save.', null);
+    } catch (err) {
+      setJsonStatus('badge-invalid', 'SYNTAX ERROR', err.message, '');
+    }
+  });
+
+  document.getElementById('btn-json-validate').addEventListener('click', () => validateJsonInEditor(false));
+  document.getElementById('btn-json-save').addEventListener('click', () => saveJsonFromEditor({ closeAfter: true }));
+
+  document.getElementById('btn-json-delete').addEventListener('click', async () => {
+    if (!state.currentStudy) return;
+    const fname = state.currentStudy.file;
+    if (PROTECTED_STUDIES.has(fname)) {
+      toast('Built-in presets cannot be deleted', 'err');
+      return;
+    }
+    if (!window.confirm(`Delete custom study "${fname}"?`)) return;
+    try {
+      await api(`/api/studies/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+      jsonModal.classList.remove('open');
+      await reloadStudiesList();
+      toast(`Deleted study: ${fname}`, 'ok');
+    } catch (err) {
+      toast(`Delete failed: ${err.message}`, 'err');
+    }
+  });
+
+  document.getElementById('btn-json-sync-hpc').addEventListener('click', async () => {
+    const saved = await saveJsonFromEditor({ closeAfter: false });
+    if (!saved) return;
+    try {
+      const res = await api('/api/studies/sync-hpc', {
+        method: 'POST',
+        body: JSON.stringify({ filename: saved.file }),
+      });
+      toast(`Synced to HPC: ${res.remote}`, 'ok');
+    } catch (err) {
+      toast(`HPC sync failed: ${err.message}`, 'err');
+    }
+  });
+
+  document.getElementById('json-import-file').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      jsonTa.value = String(reader.result || '');
+      document.getElementById('json-save-filename').value = file.name;
+      validateJsonInEditor(false);
+      toast(`Loaded ${file.name} into editor`, 'ok');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+
+  document.getElementById('btn-json-download').addEventListener('click', () => {
+    const fname = (document.getElementById('json-save-filename').value.trim() || 'study.json');
+    const outName = fname.endsWith('.json') ? fname : `${fname}.json`;
+    const blob = new Blob([jsonTa.value], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = outName;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(`Downloaded ${outName}`, 'ok');
+  });
+
+  // Tab-key 2-space indent & Ctrl/Cmd+S save inside JSON editor
+  jsonTa.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = jsonTa.selectionStart;
+      const end = jsonTa.selectionEnd;
+      jsonTa.value = jsonTa.value.substring(0, start) + '  ' + jsonTa.value.substring(end);
+      jsonTa.selectionStart = jsonTa.selectionEnd = start + 2;
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveJsonFromEditor({ closeAfter: false });
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      jsonModal.classList.remove('open');
+      sshModal.classList.remove('open');
+      document.getElementById('log-modal').classList.remove('open');
+    }
+  });
+
   document.getElementById('btn-ssh-connect').addEventListener('click', async () => {
     const errEl = document.getElementById('ssh-error');
     errEl.textContent = 'Connecting...';
@@ -873,16 +1130,7 @@ async function initStudio() {
 
   // Load studies & initial state
   try {
-    const init = await api('/api/studies');
-    state.studies = init.studies || [];
-    state.airfoils = init.airfoils || [];
-    const sel = document.getElementById('study-preset-select');
-    sel.innerHTML = state.studies.map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`).join('');
-    if (init.capabilities && init.capabilities.build123d) {
-      document.getElementById('step-capability-note').textContent =
-        'build123d detected: CAD .zip includes smooth NURBS SolidWorks .step + watertight STLs.';
-    }
-    if (state.studies.length) loadStudyPreset(state.studies[0].file);
+    await reloadStudiesList();
   } catch (err) {
     toast(`Failed to load studies: ${err.message}`, 'err');
   }
