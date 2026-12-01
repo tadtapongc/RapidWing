@@ -395,6 +395,7 @@ async function loadSelectedRun() {
   const sel = document.getElementById('run-selector');
   const run = state.runs[Number(sel.value)];
   if (!run) return;
+  state.activeRunSource = run.source || 'local';
   try {
     const q = new URLSearchParams({ name: run.name, kind: run.kind, source: run.source });
     const data = await api(`/api/runs/detail?${q.toString()}`);
@@ -404,40 +405,155 @@ async function loadSelectedRun() {
   }
 }
 
+function renderMiniTrialSVG(svgEl, preview, copZ) {
+  if (!svgEl || !preview || !(preview.elements || []).length) return;
+  const W = 420, H = 112, pad = 16;
+  let zMin = Infinity, zMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  preview.elements.forEach(el => {
+    (el.contour_zy || []).forEach(([z, y]) => {
+      zMin = Math.min(zMin, z); zMax = Math.max(zMax, z);
+      yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
+    });
+  });
+  if (!Number.isFinite(zMin)) return;
+  const zSpan = Math.max(zMax - zMin, 0.12), ySpan = Math.max(yMax - yMin, 0.08);
+  const vz0 = zMin - zSpan * 0.14, vz1 = zMax + zSpan * 0.14;
+  const vy0 = yMin - ySpan * 0.25, vy1 = yMax + ySpan * 0.28;
+  const scale = Math.min((W - 2 * pad) / (vz1 - vz0), (H - 2 * pad) / (vy1 - vy0));
+  const offX = (W - (vz1 - vz0) * scale) * 0.5;
+  const offY = (H - (vy1 - vy0) * scale) * 0.5;
+  const sx = z => offX + (vz1 - z) * scale;
+  const sy = y => offY + (vy1 - y) * scale;
+
+  const colors = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#a78bfa'];
+  const parts = [`<defs><marker id="cop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/></marker></defs>`];
+
+  preview.elements.forEach((el, idx) => {
+    const col = colors[idx % colors.length];
+    const pts = el.contour_zy.map(([z, y]) => `${sx(z).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
+    parts.push(`<polygon points="${pts}" fill="${col}" fill-opacity="0.28" stroke="${col}" stroke-width="1.6"/>`);
+  });
+
+  if (copZ != null && Number.isFinite(Number(copZ))) {
+    const cx = sx(Number(copZ));
+    if (cx >= 12 && cx <= W - 12) {
+      parts.push(`<line x1="${cx.toFixed(1)}" y1="14" x2="${cx.toFixed(1)}" y2="${(H - 18).toFixed(1)}" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="3,2" marker-end="url(#cop-arrow)"/>`);
+      parts.push(`<text x="${(cx + 5).toFixed(1)}" y="22" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600">CoP z=${Number(copZ).toFixed(3)}m</text>`);
+    }
+  }
+  svgEl.innerHTML = parts.join('\n');
+}
+
+window.openTrialLogModal = async (caseDir, logName, source) => {
+  const modal = document.getElementById('log-modal');
+  document.getElementById('log-modal-title').textContent = `${logName} (${caseDir})`;
+  document.getElementById('log-modal-content').textContent = 'Loading solver log...';
+  modal.classList.add('open');
+  try {
+    const q = new URLSearchParams({ case_dir: caseDir, log_name: logName, source, lines: '180' });
+    const data = await api(`/api/runs/trial-log?${q.toString()}`);
+    document.getElementById('log-modal-content').textContent = data.content || '(empty log)';
+  } catch (err) {
+    document.getElementById('log-modal-content').textContent = `Error: ${err.message}`;
+  }
+};
+
 function showTrialInspector(trial) {
   state.selectedTrial = trial;
   document.getElementById('inspector-title').textContent = `Trial #${trial.trial_id} — ${trial.name || ''}`;
   document.getElementById('btn-inspect-load-designer').disabled = false;
   document.getElementById('btn-inspect-add-compare').disabled = false;
+  document.getElementById('btn-inspect-cad-zip').disabled = false;
+  document.getElementById('btn-inspect-pin').disabled = false;
 
-  const fmt = (v, d = 2) => (v != null && Number.isFinite(v) ? Number(v).toFixed(d) : '—');
+  const fmt = (v, d = 2) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '—');
   const parts = trial.parts || {};
-  const partBars = Object.entries(parts).map(([k, v]) => `
-    <div class="toolbar-row" style="justify-content:space-between; padding:3px 0;">
-      <span class="mono">${k}</span>
-      <span class="mono">DF ${fmt(v.downforce_N, 1)} N | Drag ${fmt(v.drag_N, 1)} N</span>
-    </div>
-  `).join('');
+  const totalPartDf = Object.values(parts).reduce((s, p) => s + Math.max(0, Number(p.downforce_N || 0)), 0) || 1;
+  const pColors = { mainplane: '#38bdf8', flap1: '#34d399', flap2: '#f472b6', flap3: '#fbbf24', endplate: '#a78bfa', footplate: '#fb923c' };
 
-  const body = document.getElementById('trial-inspector-body');
-  const existingTable = body.querySelector('table')?.parentElement?.outerHTML || '';
-  const kpis = `
-    <div id="inspector-detail-card" class="card">
-      <div class="kpi-grid">
+  const partBars = Object.entries(parts).map(([k, v]) => {
+    const pct = Math.max(0, Math.min(100, (100 * Math.max(0, Number(v.downforce_N || 0))) / totalPartDf));
+    const col = pColors[k] || '#60a5fa';
+    return `
+      <div class="part-bar-row">
+        <span class="mono" style="color:${col};">${k}</span>
+        <div class="part-bar-track"><div class="part-bar-fill" style="width:${pct.toFixed(0)}%; background:${col};"></div></div>
+        <span class="mono" style="text-align:right;">${pct.toFixed(0)}% · ${fmt(v.downforce_N, 1)}N</span>
+      </div>
+    `;
+  }).join('');
+
+  const slot = document.getElementById('inspector-detail-slot');
+  slot.innerHTML = `
+    <div id="inspector-detail-card" class="card" style="margin-bottom:6px;">
+      <div class="trial-mini-stage">
+        <svg id="svg-trial-mini" viewBox="0 0 420 112" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <div class="kpi-grid-3">
         <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val" style="color:var(--accent-cyan);">${fmt(trial.downforce_N, 1)} N</div></div>
         <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val" style="color:#f472b6;">${fmt(trial.drag_N, 1)} N</div></div>
         <div class="kpi-box"><div class="k-label">L/D Ratio</div><div class="k-val" style="color:var(--accent-success);">${fmt(trial.ld_ratio, 2)}</div></div>
         <div class="kpi-box"><div class="k-label">CoP z / Cm</div><div class="k-val">${fmt(trial.cop_z, 3)} / ${fmt(trial.cm, 3)}</div></div>
-        <div class="kpi-box"><div class="k-label">Drift / SEM</div><div class="k-val">${fmt(trial.downforce_drift_pct, 2)}% / ${fmt(trial.downforce_sem_N, 2)}N</div></div>
+        <div class="kpi-box"><div class="k-label">Drift / SEM</div><div class="k-val">${fmt(trial.downforce_drift_pct, 2)}% / ${fmt(trial.downforce_sem_N, 2)}</div></div>
         <div class="kpi-box"><div class="k-label">Cells / y+</div><div class="k-val">${trial.cell_count ? (trial.cell_count / 1e6).toFixed(2) + 'M' : '—'} / ${fmt(trial.yplus_mean, 1)}</div></div>
       </div>
       ${trial.infeasible_reason ? `<div class="badge badge-invalid" style="margin-bottom:6px;">${trial.infeasible_reason}</div>` : ''}
-      ${partBars ? `<div style="border-top:1px solid var(--border-subtle); padding-top:6px;">${partBars}</div>` : ''}
+      ${partBars ? `<div style="border-top:1px solid var(--border-subtle); padding-top:5px; margin-bottom:5px;">${partBars}</div>` : ''}
+      <div id="trial-mesh-health-slot" class="toolbar-row" style="justify-content:space-between; border-top:1px solid var(--border-subtle); padding-top:6px;">
+        <span class="muted mono" style="font-size:10.5px;">${trial.case_dir ? 'Loading iteration telemetry & mesh health...' : 'No case_dir linked to this trial'}</span>
+      </div>
     </div>
   `;
-  const old = document.getElementById('inspector-detail-card');
-  if (old) old.outerHTML = kpis;
-  else body.insertAdjacentHTML('afterbegin', kpis);
+
+  // 1. Async render Mini 2D wing section + CoP arrow (<15 ms)
+  if (state.currentStudy) {
+    api('/api/design/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        study_file: state.currentStudy.file,
+        params: trial.params || {},
+        attitude: 'nominal',
+      }),
+    }).then(prev => {
+      if (state.selectedTrial && state.selectedTrial.trial_id === trial.trial_id) {
+        renderMiniTrialSVG(document.getElementById('svg-trial-mini'), prev, trial.cop_z);
+      }
+    }).catch(() => {});
+  }
+
+  // 2. Async load per-iteration Force History, Residuals & Mesh Health
+  if (trial.case_dir) {
+    const src = state.activeRunSource || 'local';
+    const q = new URLSearchParams({ case_dir: trial.case_dir, source: src, max_points: '220' });
+    api(`/api/runs/trial-telemetry?${q.toString()}`).then(tel => {
+      if (!state.selectedTrial || state.selectedTrial.trial_id !== trial.trial_id) return;
+      state.pareto.setTrialTelemetry(trial.trial_id, tel);
+      const mh = document.getElementById('trial-mesh-health-slot');
+      if (!mh) return;
+      const m = tel.mesh || {};
+      const logs = tel.available_logs || [];
+      const mainLog = logs.includes('log.simpleFoam') ? 'log.simpleFoam' : (logs[0] || '');
+      const meshTxt = `NonOrtho ${fmt(m.max_non_ortho, 1)}° · Skew ${fmt(m.max_skewness, 2)} · y+max ${fmt(m.yplus_max, 1)}`;
+      mh.innerHTML = `
+        <span class="muted mono" style="font-size:10.5px;">${meshTxt}</span>
+        <div class="toolbar-row" style="gap:4px;">
+          <button class="btn btn-xs btn-secondary" id="btn-show-trial-cfd">CFD Curve</button>
+          ${mainLog ? `<button class="btn btn-xs" id="btn-view-trial-log">Log</button>` : ''}
+        </div>
+      `;
+      document.getElementById('btn-show-trial-cfd')?.addEventListener('click', () => {
+        state.pareto.setSecondaryMode('cfd');
+      });
+      document.getElementById('btn-view-trial-log')?.addEventListener('click', () => {
+        openTrialLogModal(trial.case_dir, mainLog, src);
+      });
+    }).catch(err => {
+      const mh = document.getElementById('trial-mesh-health-slot');
+      if (mh) mh.innerHTML = `<span class="muted" style="font-size:10.5px;">Case telemetry unavailable (${err.message})</span>`;
+    });
+  } else {
+    state.pareto.setTrialTelemetry(trial.trial_id, null);
+  }
 }
 
 // ==================== LIVE SLURM QUEUE ====================
@@ -1085,6 +1201,25 @@ async function initStudio() {
       drag_N: t.drag_N,
       cop_z: t.cop_z,
       parts: t.parts,
+    });
+  });
+
+  document.getElementById('btn-inspect-cad-zip').addEventListener('click', () => {
+    if (!state.selectedTrial || !state.currentStudy) return;
+    downloadDesignZip(state.currentStudy.file, state.selectedTrial.params || {}, 'nominal', {});
+  });
+
+  document.getElementById('btn-inspect-pin').addEventListener('click', () => {
+    if (!state.selectedTrial || typeof pinWingBookmark !== 'function') return;
+    const t = state.selectedTrial;
+    pinWingBookmark({
+      label: `Trial #${t.trial_id} (${t.name || ''})`.trim(),
+      study_file: state.currentStudy ? state.currentStudy.file : 'rear_wing_3elem.json',
+      params: t.params || {},
+      downforce_N: t.downforce_N,
+      drag_N: t.drag_N,
+      cop_z: t.cop_z,
+      parts: t.parts || {},
     });
   });
 

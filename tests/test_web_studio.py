@@ -305,3 +305,48 @@ def test_studio_archive_bookmarks_and_local_run_delete() -> None:
     finally:
         del_res = delete_bookmark(bm_id)
         assert del_res["ok"] is True
+
+
+def test_studio_trial_telemetry_forces_residuals_and_log() -> None:
+    import shutil
+    from rapidwing.web.routers.runs import get_trial_log, get_trial_telemetry
+    from rapidwing.web.state import RUNS_DIR
+
+    tmp_case = RUNS_DIR / "_pytest_trial_tel" / "case"
+    fdir = tmp_case / "postProcessing" / "forces" / "0"
+    rdir = tmp_case / "postProcessing" / "residuals" / "0"
+    fdir.mkdir(parents=True, exist_ok=True)
+    rdir.mkdir(parents=True, exist_ok=True)
+    try:
+        # Write OpenFOAM v2606 10-column force.dat (flow -z, up +y -> drag=-z, df=-y)
+        force_lines = [
+            "# Force",
+            "# Time total_x total_y total_z pressure_x pressure_y pressure_z viscous_x viscous_y viscous_z",
+        ]
+        for it in range(1, 21):
+            force_lines.append(f"{it} 0.0 {-80.0 - it*0.5:.2f} {-30.0:.2f} 0.0 {-80.0:.2f} {-28.0:.2f} 0.0 0.0 -2.0")
+        (fdir / "force.dat").write_text("\n".join(force_lines) + "\n", encoding="utf-8")
+
+        res_lines = [
+            "# Solver information",
+            "# Time Ux_initial Uy_initial p_initial",
+        ]
+        for it in range(1, 21):
+            res_lines.append(f"{it} {0.1 / it:.6f} {0.08 / it:.6f} {0.2 / it:.6f}")
+        (rdir / "solverInfo.dat").write_text("\n".join(res_lines) + "\n", encoding="utf-8")
+
+        (tmp_case / "log.simpleFoam").write_text("Time = 1\nTime = 20\nEnd\n", encoding="utf-8")
+
+        tel = get_trial_telemetry(case_dir=str(tmp_case), source="local")
+        assert tel["ok"] is True
+        assert len(tel["forces"]["iterations"]) == 20
+        assert len(tel["forces"]["downforce_N"]) == 20
+        assert "Ux" in tel["residuals"]["series"]
+        assert "log.simpleFoam" in tel["available_logs"]
+
+        log_res = get_trial_log(case_dir=str(tmp_case), log_name="log.simpleFoam", source="local")
+        assert "Time = 20" in log_res["content"]
+    finally:
+        root = RUNS_DIR / "_pytest_trial_tel"
+        if root.exists():
+            shutil.rmtree(root)

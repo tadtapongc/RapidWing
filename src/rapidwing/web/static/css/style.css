@@ -1153,3 +1153,72 @@ pre.log-box {
 }
 .bookmark-chip button:hover { color: var(--text-primary); }
 .bookmark-chip button.bm-del:hover { color: var(--accent-danger); }
+
+/* ============================================================
+   Tab 3: Enhanced Telemetry (Progress Bar, Mini 2D + CoP, Sortable Table)
+   ============================================================ */
+.run-progress-strip {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+  flex-shrink: 0;
+}
+
+.progress-track {
+  height: 6px;
+  background: var(--bg-input);
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+}
+
+.progress-seg { height: 100%; transition: width 0.3s ease; }
+.progress-seg.seg-ok { background: var(--accent-success); }
+.progress-seg.seg-run { background: var(--accent-primary); }
+.progress-seg.seg-fail { background: var(--accent-danger); }
+
+.trial-mini-stage {
+  background: #080a0f;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  height: 112px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  position: relative;
+}
+
+.trial-mini-stage svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.part-bar-row {
+  display: grid;
+  grid-template-columns: 78px 1fr 124px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 11px;
+}
+
+.part-bar-track {
+  height: 6px;
+  background: var(--bg-input);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.part-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.sortable-th {
+  cursor: pointer;
+  user-select: none;
+}
+.sortable-th:hover { color: var(--text-primary) !important; }
+.sortable-th.sort-asc::after { content: ' ▲'; font-size: 9px; color: var(--accent-cyan); }
+.sortable-th.sort-desc::after { content: ' ▼'; font-size: 9px; color: var(--accent-cyan); }

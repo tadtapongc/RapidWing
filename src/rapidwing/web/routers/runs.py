@@ -580,6 +580,176 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
     return {"job": job.to_dict()}
 
 
+def _downsample_indices(n: int, max_pts: int) -> list[int]:
+    if n <= max_pts or max_pts < 2:
+        return list(range(n))
+    step = (n - 1) / float(max_pts - 1)
+    idxs = sorted({int(round(i * step)) for i in range(max_pts)})
+    if idxs[-1] != n - 1:
+        idxs.append(n - 1)
+    return idxs
+
+
+def _collect_local_trial_telemetry(case_path: Path, max_points: int = 250) -> dict[str, Any]:
+    """Parse per-iteration force history, residuals, mesh/layer health, and logs for a local case."""
+    from rapidfoam.postproc.forces import (
+        find_force_files,
+        is_symmetry_case,
+        load_axis_config,
+        read_forces,
+    )
+    from rapidfoam.postproc.residuals import find_residual_files, read_residuals
+
+    drag_idx, drag_sign, df_idx, df_sign, _d_ax, _df_ax = load_axis_config(case_dir=case_path)
+    sym_factor = 2.0 if is_symmetry_case(case_path) else 1.0
+
+    # 1. Force history
+    f_iters: list[float] = []
+    f_df: list[float] = []
+    f_drag: list[float] = []
+    force_files = find_force_files(case_path)
+    if force_files:
+        times, drags, dfs = read_forces(force_files, drag_idx, drag_sign, df_idx, df_sign)
+        idxs = _downsample_indices(len(times), max_points)
+        f_iters = [round(float(times[i]), 2) for i in idxs]
+        f_df = [round(float(dfs[i]) * sym_factor, 3) for i in idxs]
+        f_drag = [round(float(drags[i]) * sym_factor, 3) for i in idxs]
+
+    win_start = f_iters[max(0, len(f_iters) - max(1, int(len(f_iters) * 0.35)))] if f_iters else None
+
+    # 2. Residuals history (Ux, Uy, Uz, p, k, omega)
+    r_iters: list[float] = []
+    r_series: dict[str, list[float | None]] = {}
+    res_files = find_residual_files(case_path)
+    if res_files:
+        data_dict, headers = read_residuals(res_files)
+        raw_t = data_dict.get("Time", [])
+        idxs = _downsample_indices(len(raw_t), max_points)
+        r_iters = [round(float(raw_t[i]), 2) for i in idxs if raw_t[i] is not None]
+        for h in headers:
+            if h == "Time":
+                continue
+            hl = h.lower()
+            # Keep initial residuals for primary solver variables
+            if hl.endswith("_initial") or h in {"Ux", "Uy", "Uz", "p", "k", "omega", "nuTilda"}:
+                short = h.replace("_initial", "")
+                vals = data_dict.get(h, [])
+                series_out: list[float | None] = []
+                for i in idxs:
+                    v = vals[i] if i < len(vals) else None
+                    series_out.append(float(v) if (v is not None and v > 0) else None)
+                if any(x is not None for x in series_out):
+                    r_series[short] = series_out
+
+    # 3. Mesh & layer diagnostics
+    ev = evaluate_trial(case_path)
+    mesh_info = {
+        "cell_count": ev.cell_count,
+        "max_non_ortho": ev.max_non_ortho,
+        "max_skewness": ev.max_skewness,
+        "yplus_mean": ev.yplus_mean,
+        "yplus_max": ev.yplus_max,
+        "layers": (ev.raw_summary.get("mesh") or {}).get("layers", {}),
+    }
+
+    # 4. Available logs
+    logs = sorted(p.name for p in case_path.glob("log.*") if p.is_file())
+    return {
+        "ok": True,
+        "case_dir": str(case_path),
+        "source": "local",
+        "sym_factor": sym_factor,
+        "forces": {
+            "iterations": f_iters,
+            "downforce_N": f_df,
+            "drag_N": f_drag,
+            "window_start_iter": win_start,
+        },
+        "residuals": {
+            "iterations": r_iters,
+            "series": r_series,
+        },
+        "mesh": mesh_info,
+        "available_logs": logs,
+    }
+
+
+@router.get("/trial-telemetry")
+def get_trial_telemetry(
+    case_dir: str,
+    source: Literal["local", "remote", "hpc"] = "local",
+    max_points: int = 250,
+) -> dict[str, Any]:
+    """Return iteration-by-iteration Force History, Residuals, and Mesh Health for one trial."""
+    max_pts = max(40, min(max_points, 500))
+    if source == "local":
+        cpath = Path(case_dir).resolve()
+        runs_root = RUNS_DIR.resolve()
+        if not (cpath.is_dir() and (runs_root in cpath.parents or cpath == runs_root)):
+            raise HTTPException(status_code=404, detail=f"Local trial case not found: {case_dir}")
+        return _collect_local_trial_telemetry(cpath, max_points=max_pts)
+
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH to inspect HPC trial telemetry")
+    ssh = studio_state.get_ssh_client()
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    cmd = (
+        f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+        "import json\n"
+        "from pathlib import Path\n"
+        "from rapidwing.web.routers.runs import _collect_local_trial_telemetry\n"
+        f"p = Path({case_dir!r})\n"
+        "if not p.is_dir():\n"
+        "    print(json.dumps({'ok': False, 'error': f'Remote case not found: {p}'}))\n"
+        "else:\n"
+        f"    res = _collect_local_trial_telemetry(p, max_points={max_pts})\n"
+        "    res['source'] = 'hpc'\n"
+        "    print(json.dumps(res))\n"
+        "PY\n"
+    )
+    rc, out, err = ssh.run_command(cmd, timeout=45.0)
+    if rc != 0 or not out.strip():
+        raise HTTPException(status_code=500, detail=f"Remote telemetry error: {err.strip() or out.strip()}")
+    payload = json.loads(out.strip().splitlines()[-1])
+    if not payload.get("ok"):
+        raise HTTPException(status_code=404, detail=payload.get("error", "Remote case not found"))
+    return payload
+
+
+@router.get("/trial-log")
+def get_trial_log(
+    case_dir: str,
+    log_name: str = "log.simpleFoam",
+    source: Literal["local", "remote", "hpc"] = "local",
+    lines: int = 160,
+) -> dict[str, Any]:
+    """Read tail of a solver/meshing log file for a local or HPC trial."""
+    safe_log = Path(log_name).name
+    if not safe_log.startswith("log."):
+        raise HTTPException(status_code=400, detail="Only log.* files can be read")
+    n_lines = max(20, min(lines, 500))
+
+    if source == "local":
+        cpath = Path(case_dir).resolve()
+        runs_root = RUNS_DIR.resolve()
+        if not (cpath.is_dir() and runs_root in cpath.parents):
+            raise HTTPException(status_code=404, detail=f"Local case not found: {case_dir}")
+        lpath = cpath / safe_log
+        if not lpath.is_file():
+            raise HTTPException(status_code=404, detail=f"Log file not found: {safe_log}")
+        all_lines = lpath.read_text(encoding="utf-8", errors="replace").splitlines()
+        return {"path": str(lpath), "content": "\n".join(all_lines[-n_lines:])}
+
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH to read HPC logs")
+    ssh = studio_state.get_ssh_client()
+    rpath = f"{case_dir.rstrip('/')}/{safe_log}"
+    rc, out, err = ssh.run_command(f"tail -n {n_lines} {shlex.quote(rpath)}", timeout=15.0)
+    if rc != 0:
+        raise HTTPException(status_code=404, detail=err.strip() or f"Remote log not found: {rpath}")
+    return {"path": rpath, "content": out}
+
+
 @router.get("/jobs")
 def list_background_jobs() -> dict[str, Any]:
     return {"jobs": [j.to_dict() for j in studio_state.jobs.values()]}

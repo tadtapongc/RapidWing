@@ -683,6 +683,19 @@
         </div>
       </div>
 
+      <!-- Live Run Progress Strip -->
+      <div class="run-progress-strip" id="run-progress-strip" style="display:none;">
+        <div class="toolbar-row" style="justify-content:space-between; margin-bottom:4px;">
+          <span class="mono" style="font-size:11px;" id="run-progress-label">0 / 0 trials complete</span>
+          <span class="muted mono" style="font-size:10.5px;" id="run-failure-summary"></span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-seg seg-ok" id="prog-seg-ok" style="width:0%;"></div>
+          <div class="progress-seg seg-run" id="prog-seg-run" style="width:0%;"></div>
+          <div class="progress-seg seg-fail" id="prog-seg-fail" style="width:0%;"></div>
+        </div>
+      </div>
+
       <!-- 6-Card KPI Highlight Strip (mirrors RapidFOAM Tab 3 kpi-grid-6) -->
       <div class="kpi-grid-6">
         <div class="kpi-card">
@@ -718,15 +731,31 @@
       </div>
 
       <div class="split-layout">
-        <!-- Left: Primary Chart + Secondary Per-Element / HV Chart -->
+        <!-- Left: Primary Chart + 4-Mode Secondary Telemetry Chart -->
         <div class="panel">
           <div class="panel-body">
             <div class="chart-wrap">
               <canvas id="main-pareto-chart"></canvas>
             </div>
-            <div style="margin-top:10px;">
-              <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
-                <h4 id="secondary-chart-title" style="font-family:var(--font-brand); font-size:12px;">Per-Element Downforce Split (Stall Diagnostic)</h4>
+            <div style="margin-top:10px; border-top:1px solid var(--border-subtle); padding-top:8px;">
+              <div class="toolbar-row" style="justify-content:space-between; margin-bottom:6px;">
+                <div class="toolbar-row" style="gap:6px;">
+                  <div class="seg-group" id="secondary-mode-group">
+                    <button class="seg-btn active" data-smode="parts">Per-Element</button>
+                    <button class="seg-btn" data-smode="hv">Hypervolume</button>
+                    <button class="seg-btn" data-smode="sensitivity">Sensitivity</button>
+                    <button class="seg-btn" data-smode="cfd">Trial CFD</button>
+                  </div>
+                  <select id="sens-param-select" style="display:none; padding:3px 10px 3px 7px; font-size:11px; min-width:145px;"></select>
+                  <div class="seg-group" id="sens-metric-group" style="display:none;">
+                    <button class="seg-btn active" data-smetric="downforce_N">DF</button>
+                    <button class="seg-btn" data-smetric="ld_ratio">L/D</button>
+                  </div>
+                  <div class="seg-group" id="cfd-submode-group" style="display:none;">
+                    <button class="seg-btn active" data-cfdmode="forces">Forces</button>
+                    <button class="seg-btn" data-cfdmode="residuals">Residuals</button>
+                  </div>
+                </div>
                 <span class="muted mono" id="fidelity-corr-text"></span>
               </div>
               <div class="chart-wrap-sm">
@@ -736,21 +765,42 @@
           </div>
         </div>
 
-        <!-- Right: Trial Inspector Drawer + Trials Table -->
+        <!-- Right: Trial Inspector (with Mini 2D + CoP + Logs) & Filterable/Sortable Trials Table -->
         <div class="panel">
-          <div class="panel-header">
-            <h3 id="inspector-title">Trial Inspector</h3>
-            <div class="toolbar-row">
-              <button class="btn btn-xs" id="btn-inspect-load-designer" disabled>Load in Designer</button>
+          <div class="panel-header" style="flex-wrap:nowrap;">
+            <h3 id="inspector-title" style="overflow:hidden; text-overflow:ellipsis;">Trial Inspector</h3>
+            <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0; gap:4px;">
+              <button class="btn btn-xs" id="btn-inspect-load-designer" disabled title="Load trial parameters into Tab 1 Wing Builder">Designer</button>
+              <button class="btn btn-xs" id="btn-inspect-cad-zip" disabled title="Download watertight CAD .zip for this trial">CAD</button>
+              <button class="btn btn-xs" id="btn-inspect-pin" disabled title="Pin this trial as a permanent baseline bookmark">★ Pin</button>
               <button class="btn btn-primary btn-xs" id="btn-inspect-add-compare" disabled>+ Compare</button>
             </div>
           </div>
           <div class="panel-body" id="trial-inspector-body">
-            <p class="muted">Click any point on the chart or row below to inspect aerodynamics, per-element loads, CoP, and mesh quality.</p>
-            <div style="margin-top:10px; max-height:310px; overflow-y:auto;">
+            <div id="inspector-detail-slot">
+              <p class="muted">Click any point on the chart or row below to inspect aerodynamics, mini 2D + CoP, mesh health, convergence, and solver logs.</p>
+            </div>
+            <div class="toolbar-row" style="justify-content:space-between; margin:8px 0 6px;">
+              <div class="archive-filter-group" id="trials-filter-group">
+                <button class="filter-pill active" data-tfilter="all">All</button>
+                <button class="filter-pill" data-tfilter="pareto">Pareto</button>
+                <button class="filter-pill" data-tfilter="feasible">Feasible</button>
+                <button class="filter-pill" data-tfilter="verify">Stage 2</button>
+                <button class="filter-pill" data-tfilter="failed">Failed</button>
+              </div>
+              <span class="muted mono" style="font-size:10.5px;" id="trials-table-count"></span>
+            </div>
+            <div style="max-height:290px; overflow-y:auto;">
               <table class="data-table">
                 <thead>
-                  <tr><th>ID</th><th>State</th><th>DF(N)</th><th>Drag</th><th>L/D</th><th>Drift%</th></tr>
+                  <tr>
+                    <th class="sortable-th" data-sort="trial_id">ID</th>
+                    <th>State</th>
+                    <th class="sortable-th" data-sort="downforce_N">DF(N)</th>
+                    <th class="sortable-th" data-sort="drag_N">Drag</th>
+                    <th class="sortable-th" data-sort="ld_ratio">L/D</th>
+                    <th class="sortable-th" data-sort="downforce_drift_pct">Drift%</th>
+                  </tr>
                 </thead>
                 <tbody id="trials-table-body"></tbody>
               </table>
