@@ -480,7 +480,13 @@ class CfdConfig:
     snap: dict[str, Any] = field(default_factory=lambda: {"multiRegionFeatureSnap": True})
     layers: dict[str, Any] = field(default_factory=dict)
     n_procs: int = 16
-    slurm: dict[str, Any] = field(default_factory=lambda: {"exclude": "cpu-dx360m4-[01-02]"})
+    slurm: dict[str, Any] = field(
+        default_factory=lambda: {
+            "exclude": "cpu-dx360m4-[01-02]",
+            "openfoam_module": ["GCC/11.3.0", "OpenMPI/4.1.4-GCC-11.3.0"],
+            "openfoam_source": "$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc",
+        }
+    )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> CfdConfig:

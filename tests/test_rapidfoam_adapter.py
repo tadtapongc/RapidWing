@@ -71,6 +71,8 @@ def test_live_rapidfoam_case_generation(tmp_path: Path) -> None:
 
     run_sh = (case_dir / "run.sh").read_text(encoding="utf-8")
     assert "--exclude=cpu-dx360m4-[01-02]" in run_sh or "cpu-dx360m4-[01-02]" in run_sh
+    assert "module load GCC/11.3.0" in run_sh
+    assert "module load OpenMPI/4.1.4-GCC-11.3.0" in run_sh
 
 
 def test_series_stats_distinguishes_limit_cycle_from_drift() -> None:
