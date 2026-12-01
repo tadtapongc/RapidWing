@@ -18,6 +18,7 @@ hpc = ["optuna>=3.6"]
 bo = ["torch>=2.1", "botorch>=0.11", "optuna>=3.6"]
 step = ["build123d>=0.7"]
 2d = ["gmsh>=4.12"]
+web = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2.0", "paramiko>=3.0"]
 dev = ["pytest>=7.4"]
 
 [project.scripts]

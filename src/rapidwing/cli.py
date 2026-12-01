@@ -288,6 +288,13 @@ def _cmd_screen2d(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_studio(args: argparse.Namespace) -> int:
+    from rapidwing.web.app import run_studio
+
+    run_studio(host=args.host, port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rapidwing",
@@ -369,6 +376,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_2d.add_argument("--run-local", action="store_true", help="Execute OpenFOAM Allrun locally per 2D case")
     p_2d.add_argument("--aoa-margin-deg", type=float, default=8.0, help="3D low-AR downwash AoA margin (deg)")
     p_2d.set_defaults(func=_cmd_screen2d)
+
+    p_st = sub.add_parser("studio", help="Launch RapidWing Web Studio (port 8001)")
+    p_st.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    p_st.add_argument("--port", type=int, default=8001, help="Bind port (default: 8001)")
+    p_st.add_argument("--no-browser", action="store_true", help="Do not auto-open browser")
+    p_st.set_defaults(func=_cmd_studio)
 
     return parser
 

@@ -1,0 +1,758 @@
+/**
+ * Main controller for RapidWing Studio (4-tab workflow + Cluster SSH + Live SLURM).
+ */
+
+const state = {
+  studies: [],
+  airfoils: [],
+  currentStudy: null,
+  params: {},
+  airfoilOverrides: {},
+  attitude: 'nominal',
+  stationIndex: 0,
+  view3D: false,
+  lastPreview: null,
+  sshConnected: false,
+  runs: [],
+  selectedTrial: null,
+  compareList: [],
+  viewer3d: null,
+  pareto: null,
+};
+
+function toast(msg, kind = 'info') {
+  const box = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const j = await res.json();
+      detail = j.detail || detail;
+    } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+// ==================== TAB NAVIGATION ====================
+function switchTab(tabId) {
+  document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === tabId));
+  if (tabId === 'tab-pareto') {
+    refreshRunsList();
+    refreshSlurmQueue();
+  } else if (tabId === 'tab-compare') {
+    refreshCompareView();
+  } else if (tabId === 'tab-launcher') {
+    refreshStudioJobs();
+  }
+}
+
+// ==================== DESIGNER (TAB 1) ====================
+function loadStudyPreset(studyFile) {
+  const found = state.studies.find(s => s.file === studyFile) || state.studies[0];
+  if (!found) return;
+  state.currentStudy = found;
+  state.airfoilOverrides = {};
+  state.attitude = 'nominal';
+  state.stationIndex = 0;
+
+  const ds = found.config.design_space || {};
+  state.params = {};
+  for (const [k, [lo, hi]] of Object.entries(ds)) {
+    state.params[k] = Number((0.5 * (lo + hi)).toFixed(5));
+  }
+
+  document.getElementById('export-case-name').value = `${found.study_name}_studio`;
+  document.getElementById('opt-out-name').value = `${found.study_name}_opt`;
+  document.getElementById('sweep-out-name').value = `sweep_${found.study_name}`;
+
+  renderSliders();
+  renderAirfoilControls();
+  renderBoundsTable();
+  renderSweepParamSelect();
+  syncAttitudeButtons();
+  requestPreview();
+}
+
+function renderSliders() {
+  const container = document.getElementById('designer-sliders');
+  const ds = state.currentStudy.config.design_space || {};
+  container.innerHTML = '';
+
+  for (const [key, [lo, hi]] of Object.entries(ds)) {
+    const val = state.params[key] ?? 0.5 * (lo + hi);
+    const step = (hi - lo) <= 0.1 ? 0.0005 : ((hi - lo) <= 2 ? 0.01 : 0.5);
+    const row = document.createElement('div');
+    row.className = 'slider-row';
+    row.innerHTML = `
+      <span class="slider-label" title="${key}">${key}</span>
+      <input type="range" min="${lo}" max="${hi}" step="${step}" value="${val}">
+      <span class="slider-val">${step < 0.01 ? (val * 1000).toFixed(1) + 'mm' : val.toFixed(1)}</span>
+    `;
+    const slider = row.querySelector('input');
+    const valEl = row.querySelector('.slider-val');
+    slider.addEventListener('input', () => {
+      const v = parseFloat(slider.value);
+      state.params[key] = v;
+      valEl.textContent = step < 0.01 ? (v * 1000).toFixed(1) + 'mm' : v.toFixed(1);
+      debouncedPreview();
+    });
+    container.appendChild(row);
+  }
+}
+
+function renderAirfoilControls() {
+  const box = document.getElementById('designer-airfoil-controls');
+  box.innerHTML = '';
+  for (const el of (state.currentStudy.config.elements || [])) {
+    const currentAf = typeof el.airfoil === 'string' ? el.airfoil : (el.airfoil.name || 's1223');
+    const row = document.createElement('div');
+    row.className = 'toolbar-row';
+    row.style.justifyContent = 'space-between';
+    row.innerHTML = `
+      <span class="mono">${el.name} (c=${(el.chord * 1000).toFixed(0)}mm)</span>
+      <select data-elem="${el.name}">
+        ${state.airfoils.map(a => `<option value="${a}" ${a === currentAf ? 'selected' : ''}>${a}</option>`).join('')}
+      </select>
+    `;
+    row.querySelector('select').addEventListener('change', (e) => {
+      state.airfoilOverrides[el.name] = e.target.value;
+      requestPreview();
+    });
+    box.appendChild(row);
+  }
+}
+
+function syncAttitudeButtons() {
+  document.querySelectorAll('#attitude-group .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.attitude === state.attitude);
+  });
+}
+
+async function requestPreview() {
+  if (!state.currentStudy) return;
+  try {
+    const data = await api('/api/design/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        study_file: state.currentStudy.file,
+        params: state.params,
+        attitude: state.attitude,
+        station_index: state.stationIndex,
+        airfoil_overrides: state.airfoilOverrides,
+      }),
+    });
+    state.lastPreview = data;
+    renderWing2DSVG(document.getElementById('svg-2d-canvas'), data);
+
+    // Update station dropdown for multi-station wings
+    const stSel = document.getElementById('designer-station-select');
+    if (data.station_count > 2) {
+      stSel.style.display = 'inline-block';
+      stSel.innerHTML = (data.station_xs || []).map((x, i) => `<option value="${i}" ${i === data.station_index ? 'selected' : ''}>Station ${i} (x=${x.toFixed(2)}m)</option>`).join('');
+    } else {
+      stSel.style.display = 'none';
+    }
+
+    document.getElementById('designer-timing-badge').textContent = `${data.elapsed_ms} ms`;
+    document.getElementById('designer-hash-badge').textContent = `#${(data.design_hash || '').slice(0, 8)}`;
+
+    const badge = document.getElementById('rules-status-badge');
+    badge.className = `badge ${data.valid ? 'badge-valid' : 'badge-invalid'}`;
+    badge.textContent = data.valid ? 'VALID (FSAE + MESH GATE)' : `INVALID (${(data.violations || []).length})`;
+
+    const m = data.metrics || {};
+    document.getElementById('rules-metrics-text').textContent =
+      `Min gap: ${m.min_slot_gap_mm != null ? m.min_slot_gap_mm.toFixed(1) : '--'} mm | Min clearance: ${m.min_element_clearance_mm != null ? m.min_element_clearance_mm.toFixed(1) : '--'} mm`;
+
+    const vBox = document.getElementById('rules-violations-box');
+    vBox.innerHTML = (data.violations || []).slice(0, 3).map(v => `<span class="badge badge-invalid" title="${v.message}">${v.code}</span>`).join('');
+
+    if (state.view3D) refresh3DView();
+  } catch (err) {
+    toast(`Preview failed: ${err.message}`, 'err');
+  }
+}
+
+const debouncedPreview = debounce(requestPreview, 60);
+
+async function refresh3DView() {
+  if (!state.currentStudy) return;
+  try {
+    const bundle = await api('/api/design/stl-bundle', {
+      method: 'POST',
+      body: JSON.stringify({
+        study_file: state.currentStudy.file,
+        params: state.params,
+        attitude: state.attitude,
+        airfoil_overrides: state.airfoilOverrides,
+      }),
+    });
+    state.viewer3d.loadSTLBundle(bundle);
+  } catch (err) {
+    toast(`3D STL failed: ${err.message}`, 'err');
+  }
+}
+
+async function downloadDesignZip(studyFile, params, attitude = 'nominal', airfoilOverrides = {}) {
+  try {
+    const res = await fetch('/api/design/download-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ study_file: studyFile, params, attitude, airfoil_overrides: airfoilOverrides }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rapidwing_${Date.now()}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('Downloaded CAD bundle (.zip)', 'ok');
+  } catch (err) {
+    toast(`Download failed: ${err.message}`, 'err');
+  }
+}
+
+// ==================== STUDY & LAUNCHER (TAB 2) ====================
+function renderBoundsTable() {
+  const tbody = document.getElementById('bounds-table-body');
+  const ds = state.currentStudy.config.design_space || {};
+  tbody.innerHTML = '';
+  for (const [k, [lo, hi]] of Object.entries(ds)) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${k}</td>
+      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="lo" value="${lo}" style="width:95px;"></td>
+      <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="hi" value="${hi}" style="width:95px;"></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function readDesignSpaceFromBoundsTable() {
+  const ds = {};
+  document.querySelectorAll('#bounds-table-body input').forEach(inp => {
+    const k = inp.dataset.boundKey;
+    if (!ds[k]) ds[k] = [0, 0];
+    ds[k][inp.dataset.boundSide === 'lo' ? 0 : 1] = parseFloat(inp.value);
+  });
+  return ds;
+}
+
+function renderSweepParamSelect() {
+  const sel = document.getElementById('sweep-param-select');
+  const keys = Object.keys(state.currentStudy.config.design_space || {});
+  sel.innerHTML = keys.map(k => `<option value="${k}" ${k === 'flap2.aoa_deg' ? 'selected' : ''}>${k}</option>`).join('');
+}
+
+async function runFeasibilityCheck() {
+  const btn = document.getElementById('btn-check-feasibility');
+  btn.disabled = true;
+  try {
+    const res = await api('/api/runs/feasibility-check', {
+      method: 'POST',
+      body: JSON.stringify({
+        study_file: state.currentStudy.file,
+        design_space: readDesignSpaceFromBoundsTable(),
+        n_samples: 128,
+      }),
+    });
+    const bar = document.getElementById('feasibility-result-bar');
+    bar.style.display = 'block';
+    const cls = res.valid_pct >= 70 ? 'badge-valid' : (res.valid_pct >= 40 ? 'badge-warn' : 'badge-invalid');
+    const breakdown = Object.entries(res.violation_breakdown || {}).map(([k, v]) => `${k}: ${v}`).join(' | ');
+    bar.innerHTML = `
+      <div class="toolbar-row" style="justify-content:space-between;">
+        <span class="badge ${cls}">${res.valid_pct}% Valid (${res.valid_count}/${res.n_samples} Sobol)</span>
+        <span class="muted mono">${breakdown || 'Zero violations across sampled box'}</span>
+      </div>
+    `;
+  } catch (err) {
+    toast(`Check failed: ${err.message}`, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function refreshStudioJobs() {
+  try {
+    const data = await api('/api/runs/jobs');
+    const box = document.getElementById('studio-jobs-list');
+    const jobs = data.jobs || [];
+    if (!jobs.length) {
+      box.innerHTML = '<span class="muted">No jobs launched this session.</span>';
+      return;
+    }
+    box.innerHTML = jobs.slice().reverse().map(j => `
+      <div style="padding:6px 0; border-bottom:1px solid var(--border-subtle);">
+        <div class="toolbar-row" style="justify-content:space-between;">
+          <strong class="mono">${j.job_id}</strong>
+          <span class="badge ${j.status === 'completed' ? 'badge-valid' : (j.status === 'failed' ? 'badge-invalid' : 'badge-info')}">${j.status}</span>
+        </div>
+        <div class="muted">${j.message || j.out_dir}</div>
+        ${j.remote_log ? `<button class="btn btn-xs" style="margin-top:4px;" onclick="openRemoteLog('${j.remote_log}')">Tail Remote Log</button>` : ''}
+      </div>
+    `).join('');
+  } catch (_) {}
+}
+
+// ==================== PARETO & SWEEPS (TAB 3) ====================
+async function refreshRunsList() {
+  try {
+    const data = await api('/api/runs/list');
+    state.runs = data.runs || [];
+    const sel = document.getElementById('run-selector');
+    const prev = sel.value;
+    if (!state.runs.length) {
+      sel.innerHTML = '<option value="">No local or remote runs found</option>';
+      return;
+    }
+    sel.innerHTML = state.runs.map((r, i) =>
+      `<option value="${i}">[${r.source.toUpperCase()} ${r.kind}] ${r.name}</option>`
+    ).join('');
+    if (prev && state.runs[Number(prev)]) sel.value = prev;
+    loadSelectedRun();
+  } catch (err) {
+    toast(`Failed to list runs: ${err.message}`, 'err');
+  }
+}
+
+async function loadSelectedRun() {
+  const sel = document.getElementById('run-selector');
+  const run = state.runs[Number(sel.value)];
+  if (!run) return;
+  try {
+    const q = new URLSearchParams({ name: run.name, kind: run.kind, source: run.source });
+    const data = await api(`/api/runs/detail?${q.toString()}`);
+    state.pareto.setRunData(data);
+  } catch (err) {
+    toast(`Failed to load run: ${err.message}`, 'err');
+  }
+}
+
+function showTrialInspector(trial) {
+  state.selectedTrial = trial;
+  document.getElementById('inspector-title').textContent = `Trial #${trial.trial_id} — ${trial.name || ''}`;
+  document.getElementById('btn-inspect-load-designer').disabled = false;
+  document.getElementById('btn-inspect-add-compare').disabled = false;
+
+  const fmt = (v, d = 2) => (v != null && Number.isFinite(v) ? Number(v).toFixed(d) : '—');
+  const parts = trial.parts || {};
+  const partBars = Object.entries(parts).map(([k, v]) => `
+    <div class="toolbar-row" style="justify-content:space-between; padding:3px 0;">
+      <span class="mono">${k}</span>
+      <span class="mono">DF ${fmt(v.downforce_N, 1)} N | Drag ${fmt(v.drag_N, 1)} N</span>
+    </div>
+  `).join('');
+
+  const body = document.getElementById('trial-inspector-body');
+  const existingTable = body.querySelector('table')?.parentElement?.outerHTML || '';
+  const kpis = `
+    <div id="inspector-detail-card" class="card">
+      <div class="kpi-grid">
+        <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val" style="color:var(--accent-cyan);">${fmt(trial.downforce_N, 1)} N</div></div>
+        <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val" style="color:#f472b6;">${fmt(trial.drag_N, 1)} N</div></div>
+        <div class="kpi-box"><div class="k-label">L/D Ratio</div><div class="k-val" style="color:var(--accent-success);">${fmt(trial.ld_ratio, 2)}</div></div>
+        <div class="kpi-box"><div class="k-label">CoP z / Cm</div><div class="k-val">${fmt(trial.cop_z, 3)} / ${fmt(trial.cm, 3)}</div></div>
+        <div class="kpi-box"><div class="k-label">Drift / SEM</div><div class="k-val">${fmt(trial.downforce_drift_pct, 2)}% / ${fmt(trial.downforce_sem_N, 2)}N</div></div>
+        <div class="kpi-box"><div class="k-label">Cells / y+</div><div class="k-val">${trial.cell_count ? (trial.cell_count / 1e6).toFixed(2) + 'M' : '—'} / ${fmt(trial.yplus_mean, 1)}</div></div>
+      </div>
+      ${trial.infeasible_reason ? `<div class="badge badge-invalid" style="margin-bottom:6px;">${trial.infeasible_reason}</div>` : ''}
+      ${partBars ? `<div style="border-top:1px solid var(--border-subtle); padding-top:6px;">${partBars}</div>` : ''}
+    </div>
+  `;
+  const old = document.getElementById('inspector-detail-card');
+  if (old) old.outerHTML = kpis;
+  else body.insertAdjacentHTML('afterbegin', kpis);
+}
+
+// ==================== LIVE SLURM QUEUE ====================
+async function refreshSlurmQueue() {
+  const sumEl = document.getElementById('slurm-queue-summary');
+  const wrap = document.getElementById('slurm-queue-table-wrap');
+  if (!state.sshConnected) {
+    sumEl.textContent = 'Connect Cluster SSH to monitor live SLURM jobs';
+    wrap.innerHTML = '';
+    return;
+  }
+  try {
+    const data = await api('/api/cluster/queue');
+    const jobs = data.jobs || [];
+    sumEl.textContent = `${jobs.length} active job(s) on cluster`;
+    if (!jobs.length) {
+      wrap.innerHTML = '<span class="muted">Queue is idle.</span>';
+      return;
+    }
+    wrap.innerHTML = `
+      <table class="data-table">
+        <thead><tr><th>Job ID</th><th>Name</th><th>State</th><th>Time</th><th>Node</th><th>Action</th></tr></thead>
+        <tbody>
+          ${jobs.map(j => `
+            <tr>
+              <td>${j.job_id || j.id || ''}</td>
+              <td>${j.name || ''}</td>
+              <td><span class="badge ${j.state === 'RUNNING' || j.state === 'R' ? 'badge-valid' : 'badge-warn'}">${j.state || ''}</span></td>
+              <td>${j.time || ''}</td>
+              <td>${j.node || j.nodelist || ''}</td>
+              <td><button class="btn btn-xs btn-danger" onclick="cancelSlurmJob('${j.job_id || j.id}')">Cancel</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  } catch (err) {
+    sumEl.textContent = `Queue poll error: ${err.message}`;
+  }
+}
+
+window.cancelSlurmJob = async (jobId) => {
+  try {
+    await api('/api/cluster/cancel-job', { method: 'POST', body: JSON.stringify({ job_id: String(jobId) }) });
+    toast(`Cancelled SLURM job ${jobId}`, 'ok');
+    refreshSlurmQueue();
+  } catch (err) {
+    toast(`Cancel failed: ${err.message}`, 'err');
+  }
+};
+
+window.openRemoteLog = async (remotePath) => {
+  const modal = document.getElementById('log-modal');
+  document.getElementById('log-modal-title').textContent = remotePath;
+  document.getElementById('log-modal-content').textContent = 'Loading remote log...';
+  modal.classList.add('open');
+  try {
+    const data = await api(`/api/cluster/tail-log?path=${encodeURIComponent(remotePath)}&lines=120`);
+    document.getElementById('log-modal-content').textContent = data.content || '(empty log)';
+  } catch (err) {
+    document.getElementById('log-modal-content').textContent = `Error: ${err.message}`;
+  }
+};
+
+// ==================== COMPARE (TAB 4) ====================
+function addToCompare(label, params, metrics = {}) {
+  if (state.compareList.length >= 4) {
+    toast('Max 4 designs in comparison; remove one first.', 'err');
+    return;
+  }
+  state.compareList.push({ label, params: { ...params }, ...metrics });
+  toast(`Added "${label}" to Compare (${state.compareList.length}/4)`, 'ok');
+  renderCompareChips();
+}
+
+function renderCompareChips() {
+  const box = document.getElementById('compare-chips');
+  box.innerHTML = state.compareList.map((c, i) => `
+    <span class="chip">${c.label} <button data-idx="${i}">&times;</button></span>
+  `).join('');
+  box.querySelectorAll('button').forEach(b => {
+    b.addEventListener('click', () => {
+      state.compareList.splice(Number(b.dataset.idx), 1);
+      refreshCompareView();
+    });
+  });
+}
+
+async function refreshCompareView() {
+  renderCompareChips();
+  if (!state.currentStudy) return;
+  try {
+    const data = await api('/api/runs/compare', {
+      method: 'POST',
+      body: JSON.stringify({
+        study_file: state.currentStudy.file,
+        candidates: state.compareList,
+      }),
+    });
+    renderCompareOverlaySVG(document.getElementById('svg-compare-canvas'), data);
+    renderCompareTable(document.getElementById('compare-table-body'), data, (cand) => {
+      downloadDesignZip(state.currentStudy.file, cand.params);
+    });
+  } catch (err) {
+    toast(`Compare failed: ${err.message}`, 'err');
+  }
+}
+
+// ==================== CLUSTER SSH MODAL ====================
+async function syncClusterStatus() {
+  try {
+    const st = await api('/api/cluster/status');
+    state.sshConnected = Boolean(st.connected);
+    const dot = document.getElementById('cluster-dot');
+    const lbl = document.getElementById('cluster-label');
+    const disc = document.getElementById('btn-ssh-disconnect');
+    if (st.connected) {
+      dot.className = 'status-dot connected';
+      lbl.textContent = `${st.username}@${st.host}`;
+      disc.style.display = 'inline-flex';
+    } else {
+      dot.className = 'status-dot disconnected';
+      lbl.textContent = 'Disconnected';
+      disc.style.display = 'none';
+    }
+  } catch (_) {}
+}
+
+// ==================== INIT ====================
+async function initStudio() {
+  state.viewer3d = new Wing3DViewer('viewer-3d-canvas');
+  state.pareto = new ParetoExplorer(showTrialInspector);
+
+  // Tab bindings
+  document.querySelectorAll('.nav-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // 2D / 3D viewport toggle
+  document.getElementById('btn-view-2d').addEventListener('click', () => {
+    state.view3D = false;
+    document.getElementById('btn-view-2d').classList.add('active');
+    document.getElementById('btn-view-3d').classList.remove('active');
+    document.getElementById('svg-2d-canvas').style.display = 'block';
+    document.getElementById('viewer-3d-canvas').style.display = 'none';
+    ['btn-refresh-3d', 'btn-cam-iso', 'btn-cam-side', 'btn-cam-top'].forEach(id => {
+      document.getElementById(id).style.display = 'none';
+    });
+  });
+
+  document.getElementById('btn-view-3d').addEventListener('click', () => {
+    state.view3D = true;
+    document.getElementById('btn-view-3d').classList.add('active');
+    document.getElementById('btn-view-2d').classList.remove('active');
+    document.getElementById('svg-2d-canvas').style.display = 'none';
+    document.getElementById('viewer-3d-canvas').style.display = 'block';
+    ['btn-refresh-3d', 'btn-cam-iso', 'btn-cam-side', 'btn-cam-top'].forEach(id => {
+      document.getElementById(id).style.display = 'inline-flex';
+    });
+    state.viewer3d.resize();
+    refresh3DView();
+  });
+
+  document.getElementById('btn-refresh-3d').addEventListener('click', refresh3DView);
+  document.getElementById('btn-cam-iso').addEventListener('click', () => state.viewer3d.setCamera('iso'));
+  document.getElementById('btn-cam-side').addEventListener('click', () => state.viewer3d.setCamera('side'));
+  document.getElementById('btn-cam-top').addEventListener('click', () => state.viewer3d.setCamera('top'));
+
+  document.querySelectorAll('#attitude-group .seg-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      state.attitude = b.dataset.attitude;
+      syncAttitudeButtons();
+      requestPreview();
+    });
+  });
+
+  document.getElementById('designer-station-select').addEventListener('change', (e) => {
+    state.stationIndex = Number(e.target.value);
+    requestPreview();
+  });
+
+  document.getElementById('study-preset-select').addEventListener('change', (e) => loadStudyPreset(e.target.value));
+  document.getElementById('btn-reset-params').addEventListener('click', () => loadStudyPreset(state.currentStudy.file));
+  document.getElementById('btn-download-zip').addEventListener('click', () => {
+    downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides);
+  });
+  document.getElementById('btn-add-designer-compare').addEventListener('click', () => {
+    addToCompare(`Designer (${state.attitude})`, state.params);
+  });
+  document.getElementById('btn-send-to-launcher').addEventListener('click', () => switchTab('tab-launcher'));
+
+  document.getElementById('btn-build-case').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/design/build-case', {
+        method: 'POST',
+        body: JSON.stringify({
+          study_file: state.currentStudy.file,
+          params: state.params,
+          attitude: state.attitude,
+          airfoil_overrides: state.airfoilOverrides,
+          out_name: document.getElementById('export-case-name').value,
+          fidelity: document.getElementById('export-case-fidelity').value,
+          build_case: true,
+        }),
+      });
+      toast(`RapidFOAM case generated: ${res.case_dir}`, 'ok');
+    } catch (err) {
+      toast(`Build case failed: ${err.message}`, 'err');
+    }
+  });
+
+  // Tab 2 Launcher bindings
+  document.getElementById('btn-check-feasibility').addEventListener('click', runFeasibilityCheck);
+  document.getElementById('btn-refresh-jobs').addEventListener('click', refreshStudioJobs);
+
+  document.getElementById('btn-start-optimize').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/runs/start-optimize', {
+        method: 'POST',
+        body: JSON.stringify({
+          study_file: state.currentStudy.file,
+          out_name: document.getElementById('opt-out-name').value,
+          design_space: readDesignSpaceFromBoundsTable(),
+          mode: document.getElementById('opt-mode').value,
+          sampler: document.getElementById('opt-sampler').value,
+          max_concurrent: Number(document.getElementById('opt-max-conc').value),
+          warmup_sobol_trials: Number(document.getElementById('opt-warmup').value),
+          n_trials: Number(document.getElementById('opt-n-trials').value),
+          verify: document.getElementById('opt-verify').checked,
+          multipoint: document.getElementById('opt-multipoint').checked,
+        }),
+      });
+      toast(res.job.message || 'Optimization started', 'ok');
+      refreshStudioJobs();
+    } catch (err) {
+      toast(`Start optimization failed: ${err.message}`, 'err');
+    }
+  });
+
+  document.getElementById('btn-start-sweep').addEventListener('click', async () => {
+    const vals = document.getElementById('sweep-values').value
+      .split(',').map(s => parseFloat(s.trim())).filter(Number.isFinite);
+    try {
+      const res = await api('/api/runs/start-sweep', {
+        method: 'POST',
+        body: JSON.stringify({
+          study_file: state.currentStudy.file,
+          out_name: document.getElementById('sweep-out-name').value,
+          param: document.getElementById('sweep-param-select').value,
+          values: vals,
+          base_params: state.params,
+          fidelity: document.getElementById('sweep-fidelity').value,
+          target: document.getElementById('sweep-target').value,
+        }),
+      });
+      toast(res.job.message || 'Sweep started', 'ok');
+      refreshStudioJobs();
+    } catch (err) {
+      toast(`Sweep failed: ${err.message}`, 'err');
+    }
+  });
+
+  // Tab 3 Pareto & Sweeps bindings
+  document.getElementById('run-selector').addEventListener('change', loadSelectedRun);
+  document.getElementById('btn-refresh-runs').addEventListener('click', refreshRunsList);
+  document.getElementById('btn-refresh-slurm').addEventListener('click', refreshSlurmQueue);
+  document.getElementById('btn-chart-pareto').addEventListener('click', () => state.pareto.setViewMode('pareto'));
+  document.getElementById('btn-chart-sweep').addEventListener('click', () => state.pareto.setViewMode('sweep'));
+  document.getElementById('lap-k-slider').addEventListener('input', (e) => {
+    const k = parseFloat(e.target.value);
+    document.getElementById('lap-k-value').textContent = k.toFixed(1);
+    state.pareto.setLapK(k);
+  });
+
+  document.getElementById('btn-inspect-load-designer').addEventListener('click', () => {
+    if (!state.selectedTrial) return;
+    Object.assign(state.params, state.selectedTrial.params || {});
+    renderSliders();
+    requestPreview();
+    switchTab('tab-designer');
+    toast(`Loaded Trial #${state.selectedTrial.trial_id} into Wing Designer`, 'ok');
+  });
+
+  document.getElementById('btn-inspect-add-compare').addEventListener('click', () => {
+    if (!state.selectedTrial) return;
+    const t = state.selectedTrial;
+    addToCompare(`#${t.trial_id} (${t.sweep_value != null ? t.sweep_value : t.name})`, t.params || {}, {
+      downforce_N: t.downforce_N,
+      drag_N: t.drag_N,
+      cop_z: t.cop_z,
+      parts: t.parts,
+    });
+  });
+
+  document.getElementById('btn-compare-clear').addEventListener('click', () => {
+    state.compareList = [];
+    refreshCompareView();
+  });
+
+  // Cluster SSH modal bindings
+  const sshModal = document.getElementById('ssh-modal');
+  document.getElementById('btn-open-ssh').addEventListener('click', async () => {
+    try {
+      const cfg = await api('/api/cluster/saved-config');
+      document.getElementById('ssh-host').value = cfg.host || 'escience0.sc.chula.ac.th';
+      document.getElementById('ssh-port').value = cfg.port || 22;
+      document.getElementById('ssh-user').value = cfg.username || '';
+      document.getElementById('ssh-key').value = cfg.key_path || '';
+      document.getElementById('ssh-remote-root').value = cfg.remote_rapidwing_root || '';
+    } catch (_) {}
+    document.getElementById('ssh-error').textContent = '';
+    sshModal.classList.add('open');
+  });
+
+  document.getElementById('btn-close-ssh').addEventListener('click', () => sshModal.classList.remove('open'));
+  document.getElementById('btn-ssh-cancel').addEventListener('click', () => sshModal.classList.remove('open'));
+  document.getElementById('btn-close-log').addEventListener('click', () => document.getElementById('log-modal').classList.remove('open'));
+
+  document.getElementById('btn-ssh-connect').addEventListener('click', async () => {
+    const errEl = document.getElementById('ssh-error');
+    errEl.textContent = 'Connecting...';
+    try {
+      await api('/api/cluster/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: document.getElementById('ssh-host').value,
+          port: Number(document.getElementById('ssh-port').value) || 22,
+          username: document.getElementById('ssh-user').value,
+          password: document.getElementById('ssh-pass').value || null,
+          key_path: document.getElementById('ssh-key').value || null,
+          remote_rapidwing_root: document.getElementById('ssh-remote-root').value,
+        }),
+      });
+      sshModal.classList.remove('open');
+      await syncClusterStatus();
+      toast('Connected to HPC cluster via SSH', 'ok');
+      refreshRunsList();
+      refreshSlurmQueue();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+
+  document.getElementById('btn-ssh-disconnect').addEventListener('click', async () => {
+    await api('/api/cluster/disconnect', { method: 'POST' });
+    sshModal.classList.remove('open');
+    await syncClusterStatus();
+    toast('Disconnected from HPC cluster');
+  });
+
+  // Load studies & initial state
+  try {
+    const init = await api('/api/studies');
+    state.studies = init.studies || [];
+    state.airfoils = init.airfoils || [];
+    const sel = document.getElementById('study-preset-select');
+    sel.innerHTML = state.studies.map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`).join('');
+    if (init.capabilities && init.capabilities.build123d) {
+      document.getElementById('step-capability-note').textContent =
+        'build123d detected: CAD .zip includes smooth NURBS SolidWorks .step + watertight STLs.';
+    }
+    if (state.studies.length) loadStudyPreset(state.studies[0].file);
+  } catch (err) {
+    toast(`Failed to load studies: ${err.message}`, 'err');
+  }
+
+  await syncClusterStatus();
+}
+
+window.addEventListener('DOMContentLoaded', initStudio);

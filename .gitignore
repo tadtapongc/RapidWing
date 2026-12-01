@@ -15,6 +15,7 @@ venv/
 
 # Optimization workspaces & generated CFD runs
 runs/
+.rapidwing_cluster.json
 *.sqlite
 *.db
 *.db-journal

@@ -1,0 +1,588 @@
+"""Study, Sweep, Detached HPC Launcher, Pareto/Sweep Explorer, Feasibility Check, and Compare router."""
+
+from __future__ import annotations
+
+import json
+import math
+import shlex
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from scipy.stats.qmc import Sobol
+
+from rapidwing.cad.stl_builder import export_wing_stls
+from rapidwing.cfd.evaluator import evaluate_trial
+from rapidwing.cfd.rapidfoam_adapter import generate_case
+from rapidwing.cfd.runner import LocalRunner, SlurmRunner, SshSlurmRunner
+from rapidwing.geometry.constraints import validate_wing_geometry
+from rapidwing.geometry.wing import build_wing_geometry
+from rapidwing.optimize.driver import DesignSpaceCodec, OptimizationDriver
+from rapidwing.optimize.objectives import (
+    compute_hypervolume_2d,
+    fidelity_rank_correlation,
+    lap_time_score,
+    pareto_front,
+)
+from rapidwing.optimize.report import generate_study_report
+from rapidwing.optimize.store import StudyStore, TrialRecord
+from rapidwing.schema import StudyConfig
+from rapidwing.web.routers.designer import resolve_study_path
+from rapidwing.web.state import AIRFOILS_DIR, RUNS_DIR, studio_state
+
+router = APIRouter(prefix="/api/runs", tags=["runs"])
+
+
+class FeasibilityCheckRequest(BaseModel):
+    study_file: str = "rear_wing_3elem.json"
+    design_space: dict[str, list[float]] = Field(default_factory=dict)
+    n_samples: int = 128
+
+
+class StartSweepRequest(BaseModel):
+    study_file: str = "rear_wing_3elem.json"
+    out_name: str = "studio_sweep"
+    param: str = "flap2.aoa_deg"
+    values: list[float] = Field(default_factory=lambda: [44.0, 50.0, 56.0, 62.0, 68.0])
+    base_params: dict[str, float] = Field(default_factory=dict)
+    fidelity: Literal["fast", "standard", "fine"] = "fast"
+    target: Literal["remote_hpc", "local_only", "local_run"] = "remote_hpc"
+
+
+class StartOptimizeRequest(BaseModel):
+    study_file: str = "rear_wing_3elem.json"
+    out_name: str = "studio_opt"
+    design_space: dict[str, list[float]] = Field(default_factory=dict)
+    n_trials: int = 48
+    warmup_sobol_trials: int = 16
+    max_concurrent: int = 4
+    sampler: Literal["auto", "qlognehvi", "optuna", "scipy"] = "optuna"
+    mode: Literal["remote_detached", "local_ssh", "local_run"] = "remote_detached"
+    verify: bool = True
+    multipoint: bool = True
+
+
+class CompareRequest(BaseModel):
+    study_file: str = "rear_wing_3elem.json"
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _safe_name(raw: str, fallback: str) -> str:
+    cleaned = "".join(c if (c.isalnum() or c in "-_") else "_" for c in raw).strip("_")
+    return cleaned or fallback
+
+
+@router.post("/feasibility-check")
+def check_design_space_feasibility(req: FeasibilityCheckRequest) -> dict[str, Any]:
+    """Sample N Sobol points across proposed design_space bounds (<1 s) and report valid %."""
+    study = StudyConfig.from_json(resolve_study_path(req.study_file))
+    ds = dict(study.design_space)
+    for k, bounds in req.design_space.items():
+        if len(bounds) == 2 and float(bounds[1]) > float(bounds[0]):
+            ds[k] = (float(bounds[0]), float(bounds[1]))
+
+    codec = DesignSpaceCodec(ds)
+    n = max(16, min(req.n_samples, 256))
+    m_pow = int(math.ceil(math.log2(n)))
+    pts = Sobol(d=codec.dim, scramble=True, seed=42).random_base2(m=m_pow)[:n]
+
+    valid_count = 0
+    reason_counts: dict[str, int] = {}
+    for u in pts:
+        params = codec.decode(u)
+        try:
+            design = study.build_design(params)
+            geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+            res = validate_wing_geometry(geom, study.constraints)
+            if res.valid:
+                valid_count += 1
+            else:
+                for v in res.violations:
+                    reason_counts[v.code] = reason_counts.get(v.code, 0) + 1
+        except Exception:
+            reason_counts["slot_infeasible"] = reason_counts.get("slot_infeasible", 0) + 1
+
+    return {
+        "n_samples": n,
+        "valid_count": valid_count,
+        "valid_pct": round(100.0 * valid_count / n, 1),
+        "violation_breakdown": reason_counts,
+    }
+
+
+@router.get("/list")
+def list_local_and_remote_runs() -> dict[str, Any]:
+    """List local ``runs/*`` studies & sweeps (plus remote HPC runs if SSH is connected)."""
+    runs: list[dict[str, Any]] = []
+    if RUNS_DIR.is_dir():
+        for d in sorted(RUNS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if not d.is_dir():
+                continue
+            if (d / "study.db").is_file():
+                runs.append({"name": d.name, "kind": "study", "source": "local", "path": str(d)})
+            elif (d / "sweep_manifest.json").is_file():
+                runs.append({"name": d.name, "kind": "sweep", "source": "local", "path": str(d)})
+
+    remote_runs: list[dict[str, Any]] = []
+    if studio_state.ssh_connected:
+        try:
+            from rapidwing.web.routers.cluster import list_remote_runs
+
+            remote_runs = list_remote_runs().get("runs", [])
+        except Exception:
+            remote_runs = []
+
+    return {"runs": runs + remote_runs}
+
+
+def _attach_pareto_summary(name: str, kind: str, trials: list[dict[str, Any]]) -> dict[str, Any]:
+    feas_recs: list[TrialRecord] = []
+    for t in trials:
+        if t.get("feasible") and t.get("downforce_N") is not None and t.get("drag_N") is not None:
+            feas_recs.append(
+                TrialRecord(
+                    trial_id=int(t["trial_id"]),
+                    study_name=name,
+                    stage=str(t.get("stage", "explore")),
+                    fidelity=str(t.get("fidelity", "fast")),
+                    state="COMPLETE",
+                    sampler=str(t.get("sampler", "")),
+                    params=dict(t.get("params") or {}),
+                    design_hash=str(t.get("design_hash", t["trial_id"])),
+                    provenance_hash=str(t["trial_id"]),
+                    feasible=True,
+                    downforce_N=float(t["downforce_N"]),
+                    drag_N=float(t["drag_N"]),
+                    ld_ratio=float(t["downforce_N"]) / max(float(t["drag_N"]), 1e-6),
+                    cop_z=t.get("cop_z"),
+                )
+            )
+    exp_recs = [r for r in feas_recs if r.stage == "explore"]
+    ver_recs = [r for r in feas_recs if r.stage == "verify"]
+    front = pareto_front(exp_recs)
+    pareto_ids = [r.trial_id for r in front]
+    corr = fidelity_rank_correlation(exp_recs, ver_recs)
+
+    hv_trace: list[dict[str, Any]] = []
+    if exp_recs:
+        ref_df = min(float(r.downforce_N) for r in exp_recs) * 0.8  # type: ignore[arg-type]
+        ref_dr = max(float(r.drag_N) for r in exp_recs) * 1.2       # type: ignore[arg-type]
+        dfs_seen: list[float] = []
+        drs_seen: list[float] = []
+        for idx, r in enumerate(exp_recs, start=1):
+            dfs_seen.append(float(r.downforce_N))  # type: ignore[arg-type]
+            drs_seen.append(float(r.drag_N))       # type: ignore[arg-type]
+            hv = compute_hypervolume_2d(dfs_seen, drs_seen, ref_downforce=ref_df, ref_drag=ref_dr)
+            hv_trace.append({"step": idx, "trial_id": r.trial_id, "hv": round(hv, 2)})
+
+    return {
+        "name": name,
+        "kind": kind,
+        "trials": trials,
+        "pareto_ids": pareto_ids,
+        "fidelity_correlation": corr,
+        "hv_trace": hv_trace,
+    }
+
+
+def _evaluate_local_sweep(run_dir: Path) -> dict[str, Any]:
+    manifest = json.loads((run_dir / "sweep_manifest.json").read_text(encoding="utf-8"))
+    trials: list[dict[str, Any]] = []
+    for idx, row in enumerate(manifest):
+        cdir = row.get("case_dir")
+        param_name = row.get("param", "value")
+        val = row.get("value")
+        params = {param_name: float(val)} if val is not None else {}
+        if cdir and Path(cdir).is_dir():
+            ev = evaluate_trial(cdir)
+            d = ev.to_dict()
+            d.update(
+                {
+                    "trial_id": idx + 1,
+                    "name": row.get("name", f"pt{idx:02d}"),
+                    "stage": "explore",
+                    "state": "COMPLETE" if ev.feasible else ("RUNNING" if ev.status == "no_data" else "CFD_FAILED"),
+                    "params": params,
+                    "sweep_param": param_name,
+                    "sweep_value": val,
+                    "layers": (ev.raw_summary.get("mesh") or {}).get("layers", {}),
+                }
+            )
+            trials.append(d)
+        else:
+            trials.append(
+                {
+                    "trial_id": idx + 1,
+                    "name": row.get("name", f"pt{idx:02d}"),
+                    "stage": "explore",
+                    "state": "GEO_INFEASIBLE",
+                    "feasible": False,
+                    "infeasible_reason": str(row.get("error") or row.get("violations") or "invalid"),
+                    "params": params,
+                    "sweep_param": param_name,
+                    "sweep_value": val,
+                }
+            )
+    return _attach_pareto_summary(run_dir.name, "sweep", trials)
+
+
+def _load_local_study(run_dir: Path) -> dict[str, Any]:
+    with StudyStore(run_dir / "study.db") as store:
+        row = store._conn.execute("SELECT study_name FROM studies LIMIT 1").fetchone()
+        sname = str(row[0]) if row else run_dir.name
+        recs = store.list_trials(sname)
+
+    trials: list[dict[str, Any]] = []
+    for t in recs:
+        trials.append(
+            {
+                "trial_id": t.trial_id,
+                "name": f"trial_{t.trial_id:04d}",
+                "stage": t.stage,
+                "fidelity": t.fidelity,
+                "state": t.state,
+                "sampler": t.sampler,
+                "feasible": t.feasible,
+                "infeasible_reason": t.infeasible_reason,
+                "downforce_N": t.downforce_N,
+                "drag_N": t.drag_N,
+                "ld_ratio": t.ld_ratio,
+                "cl_a": t.cl_a,
+                "cd_a": t.cd_a,
+                "cm": t.cm,
+                "cop_z": t.cop_z,
+                "downforce_sem_N": t.downforce_sem_N,
+                "drag_sem_N": t.drag_sem_N,
+                "downforce_drift_pct": t.downforce_drift_pct,
+                "downforce_std_pct": t.downforce_std_pct,
+                "cell_count": t.cell_count,
+                "yplus_mean": t.yplus_mean,
+                "yplus_max": t.yplus_max,
+                "parts": t.parts,
+                "params": t.params,
+                "design_hash": t.design_hash,
+                "case_dir": t.case_dir,
+            }
+        )
+    return _attach_pareto_summary(sname, "study", trials)
+
+
+def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Not connected to cluster SSH")
+    ssh = studio_state.get_ssh_client()
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    remote_dir = f"{root}/runs/{name}"
+
+    if kind == "sweep":
+        cmd = (
+            f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+            "import json\n"
+            "from pathlib import Path\n"
+            "from rapidwing.cfd.evaluator import evaluate_trial\n"
+            f"run_dir = Path({remote_dir!r})\n"
+            "manifest = json.loads((run_dir / 'sweep_manifest.json').read_text())\n"
+            "trials = []\n"
+            "for idx, row in enumerate(manifest):\n"
+            "    cdir = row.get('case_dir')\n"
+            "    p_name = row.get('param', 'value')\n"
+            "    val = row.get('value')\n"
+            "    params = {p_name: float(val)} if val is not None else {}\n"
+            "    if cdir and Path(cdir).is_dir():\n"
+            "        ev = evaluate_trial(cdir)\n"
+            "        d = ev.to_dict()\n"
+            "        d.update({'trial_id': idx+1, 'name': row.get('name', f'pt{idx:02d}'), 'stage': 'explore',\n"
+            "                  'state': 'COMPLETE' if ev.feasible else ('RUNNING' if ev.status == 'no_data' else 'CFD_FAILED'),\n"
+            "                  'params': params, 'sweep_param': p_name, 'sweep_value': val,\n"
+            "                  'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})})\n"
+            "        trials.append(d)\n"
+            "print(json.dumps(trials))\n"
+            "PY\n"
+        )
+    else:
+        cmd = (
+            f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+            "import json\n"
+            "from pathlib import Path\n"
+            "from rapidwing.optimize.store import StudyStore\n"
+            f"run_dir = Path({remote_dir!r})\n"
+            "with StudyStore(run_dir / 'study.db') as store:\n"
+            "    r = store._conn.execute('SELECT study_name FROM studies LIMIT 1').fetchone()\n"
+            "    sname = str(r[0]) if r else run_dir.name\n"
+            "    recs = store.list_trials(sname)\n"
+            "out = [{\n"
+            "    'trial_id': t.trial_id, 'name': f'trial_{t.trial_id:04d}', 'stage': t.stage,\n"
+            "    'fidelity': t.fidelity, 'state': t.state, 'sampler': t.sampler, 'feasible': t.feasible,\n"
+            "    'infeasible_reason': t.infeasible_reason, 'downforce_N': t.downforce_N, 'drag_N': t.drag_N,\n"
+            "    'ld_ratio': t.ld_ratio, 'cl_a': t.cl_a, 'cd_a': t.cd_a, 'cm': t.cm, 'cop_z': t.cop_z,\n"
+            "    'downforce_sem_N': t.downforce_sem_N, 'drag_sem_N': t.drag_sem_N,\n"
+            "    'downforce_drift_pct': t.downforce_drift_pct, 'downforce_std_pct': t.downforce_std_pct,\n"
+            "    'cell_count': t.cell_count, 'yplus_mean': t.yplus_mean, 'yplus_max': t.yplus_max,\n"
+            "    'parts': t.parts, 'params': t.params, 'design_hash': t.design_hash, 'case_dir': t.case_dir,\n"
+            "} for t in recs]\n"
+            "print(json.dumps(out))\n"
+            "PY\n"
+        )
+
+    rc, stdout, stderr = ssh.run_command(cmd, timeout=45.0)
+    if rc != 0:
+        raise HTTPException(status_code=500, detail=f"Remote evaluation failed: {stderr.strip()}")
+    lines = [ln.strip() for ln in stdout.splitlines() if ln.strip()]
+    trials = json.loads(lines[-1]) if lines else []
+    return _attach_pareto_summary(name, kind, trials)
+
+
+@router.get("/detail")
+def get_run_detail(name: str, kind: str = "study", source: str = "local") -> dict[str, Any]:
+    """Load trial telemetry, Pareto frontier, and hypervolume history for a local or remote run."""
+    if source == "remote":
+        return _load_remote_run(name, kind)
+    run_dir = RUNS_DIR / Path(name).name
+    if not run_dir.is_dir():
+        raise HTTPException(status_code=404, detail=f"Run directory not found: {name}")
+    if kind == "sweep" or (run_dir / "sweep_manifest.json").is_file():
+        return _evaluate_local_sweep(run_dir)
+    if (run_dir / "study.db").is_file():
+        return _load_local_study(run_dir)
+    raise HTTPException(status_code=404, detail=f"No study.db or sweep_manifest.json in {name}")
+
+
+@router.post("/start-sweep")
+def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
+    """Launch a 1D parametric sweep (detached on HPC via SSH, or built/run locally)."""
+    study_path = resolve_study_path(req.study_file)
+    study = StudyConfig.from_json(study_path)
+    safe = _safe_name(req.out_name, "studio_sweep")
+
+    if req.target == "remote_hpc":
+        if not studio_state.ssh_connected:
+            raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to launch on HPC")
+        ssh = studio_state.get_ssh_client()
+        root = studio_state.remote_rapidwing_root.rstrip("/")
+        remote_out = f"runs/{safe}"
+        vals_str = ",".join(f"{float(v):g}" for v in req.values)
+        set_flags = " ".join(f"--set {shlex.quote(f'{k}={v}')}" for k, v in req.base_params.items())
+        remote_study = f"studies/{study_path.name}"
+        log_file = f"{remote_out}/studio_sweep.log"
+        cmd = (
+            f"cd {shlex.quote(root)} && mkdir -p {shlex.quote(remote_out)} && "
+            f"source .venv/bin/activate && "
+            f"rapidwing sweep {shlex.quote(remote_study)} "
+            f"--param {shlex.quote(req.param)} --values {shlex.quote(vals_str)} "
+            f"{set_flags} --out {shlex.quote(remote_out)} "
+            f"--build-cases --fidelity {shlex.quote(req.fidelity)} --run slurm "
+            f"> {shlex.quote(log_file)} 2>&1"
+        )
+        job = studio_state.register_job(kind="remote_sweep", study_name=study.study_name, out_dir=f"{root}/{remote_out}")
+        job.remote_log = f"{root}/{log_file}"
+        job.append_log(f"Submitting remote 1D sweep {req.param}=[{vals_str}] on HPC...")
+        rc, out, err = ssh.run_command(cmd, timeout=90.0)
+        if rc != 0:
+            job.status = "failed"
+            job.message = err.strip() or f"Remote sweep exited {rc}"
+            job.append_log(job.message)
+        else:
+            job.status = "completed"
+            job.message = f"Submitted {len(req.values)} SLURM sweep jobs under {remote_out}"
+            job.append_log(job.message)
+        job.finished_at = time.time()
+        return {"job": job.to_dict()}
+
+    out_dir = RUNS_DIR / safe
+    job = studio_state.register_job(kind="sweep", study_name=study.study_name, out_dir=str(out_dir))
+
+    def _worker() -> None:
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            manifest: list[dict[str, Any]] = []
+            runner = LocalRunner() if req.target == "local_run" else None
+            for idx, val in enumerate(req.values):
+                params = dict(req.base_params)
+                params[req.param] = float(val)
+                tag = f"pt{idx:02d}_{req.param.replace('.', '_')}_{val:g}".replace("-", "m")
+                design = study.build_design(params, name=tag)
+                geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+                vres = validate_wing_geometry(geom, study.constraints)
+                entry: dict[str, Any] = {
+                    "index": idx,
+                    "name": tag,
+                    "param": req.param,
+                    "value": val,
+                    "hash": design.content_hash(),
+                    "valid": vres.valid,
+                }
+                if not vres.valid:
+                    entry["violations"] = [v.message for v in vres.violations]
+                    manifest.append(entry)
+                    continue
+                pt_dir = out_dir / tag
+                stl_paths, _ = export_wing_stls(geom, pt_dir / "stl", verify=True)
+                case_dir = pt_dir / "case"
+                generate_case(
+                    design,
+                    study.cfd,
+                    stl_paths,
+                    case_dir,
+                    project_dir=pt_dir,
+                    fidelity=req.fidelity,
+                    reconstruct="none",
+                    case_name=tag,
+                )
+                entry["case_dir"] = str(case_dir)
+                if runner is not None:
+                    h = runner.submit(case_dir)
+                    entry["job_id"] = h.job_id
+                manifest.append(entry)
+                job.append_log(f"[{tag}] Ready at {case_dir}")
+            (out_dir / "sweep_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            job.status = "completed"
+            job.message = f"Built {len(manifest)} local sweep points"
+        except Exception as exc:
+            job.status = "failed"
+            job.message = str(exc)
+            job.append_log(f"ERROR: {exc}")
+        finally:
+            job.finished_at = time.time()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"job": job.to_dict()}
+
+
+@router.post("/start-optimize")
+def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
+    """Launch multi-objective optimization (default: detached overnight on HPC, or local SSH/BoTorch)."""
+    study_path = resolve_study_path(req.study_file)
+    raw_study = json.loads(study_path.read_text(encoding="utf-8"))
+    for k, bounds in req.design_space.items():
+        if len(bounds) == 2 and float(bounds[1]) > float(bounds[0]):
+            raw_study.setdefault("design_space", {})[k] = [float(bounds[0]), float(bounds[1])]
+    raw_study.setdefault("optimization", {})["n_trials"] = req.n_trials
+    raw_study["optimization"]["warmup_sobol_trials"] = req.warmup_sobol_trials
+    raw_study["optimization"]["max_concurrent"] = req.max_concurrent
+
+    study = StudyConfig.from_dict(raw_study)
+    safe = _safe_name(req.out_name, "studio_opt")
+
+    # Mode B (Default): Detached overnight orchestrator directly on HPC head node via nohup
+    if req.mode == "remote_detached":
+        if not studio_state.ssh_connected:
+            raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to launch detached on HPC")
+        ssh = studio_state.get_ssh_client()
+        root = studio_state.remote_rapidwing_root.rstrip("/")
+        remote_out = f"{root}/runs/{safe}"
+        remote_study_json = f"{remote_out}/study_launched.json"
+        remote_log = f"{remote_out}/optimizer.log"
+
+        ssh.ensure_remote_dir(remote_out)
+        ssh.upload_text(json.dumps(raw_study, indent=2), remote_study_json)
+
+        extra_flags = []
+        if req.verify:
+            extra_flags.append("--verify")
+        if req.multipoint:
+            extra_flags.append("--multipoint")
+        flags_str = " ".join(extra_flags)
+        sampler = req.sampler if req.sampler != "qlognehvi" else "optuna"
+
+        launch_cmd = (
+            f"cd {shlex.quote(root)} && source .venv/bin/activate && "
+            f"nohup rapidwing optimize {shlex.quote(remote_study_json)} "
+            f"--out {shlex.quote(remote_out)} --runner slurm --sampler {shlex.quote(sampler)} "
+            f"--n-trials {int(req.n_trials)} {flags_str} "
+            f"> {shlex.quote(remote_log)} 2>&1 < /dev/null & echo $!"
+        )
+        rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
+        if rc != 0:
+            raise HTTPException(status_code=500, detail=f"Failed to launch remote optimizer: {err.strip()}")
+        pid = out.strip().splitlines()[-1].strip() if out.strip() else "unknown"
+        job = studio_state.register_job(kind="remote_optimize", study_name=study.study_name, out_dir=remote_out)
+        job.remote_pid = pid
+        job.remote_log = remote_log
+        job.status = "running"
+        job.message = f"Detached on HPC (PID {pid}) — safe to close browser/laptop"
+        job.append_log(f"Launched detached optimizer PID={pid} -> {remote_log}")
+        return {"job": job.to_dict()}
+
+    # Mode A (Local BoTorch -> SSH SLURM) or Local Run
+    if req.mode == "local_ssh" and not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH before starting Local->SSH optimization")
+
+    out_dir = RUNS_DIR / safe
+    job = studio_state.register_job(kind="optimize", study_name=study.study_name, out_dir=str(out_dir))
+
+    def _worker() -> None:
+        try:
+            if req.mode == "local_run":
+                runner = LocalRunner()
+            else:
+                ssh = studio_state.get_ssh_client()
+                remote_root = f"{studio_state.remote_rapidwing_root.rstrip('/')}/runs/{safe}"
+                runner = SshSlurmRunner(
+                    ssh,
+                    remote_cases_root=remote_root,
+                    exclude=study.cfd.slurm.get("exclude"),
+                )
+            job.append_log(f"Starting {study.study_name} (mode={req.mode}, sampler={req.sampler})")
+            with OptimizationDriver(study, out_dir, runner, sampler=req.sampler, poll_interval_s=15.0) as drv:
+                drv.run_exploration(n_trials=req.n_trials)
+                if req.verify:
+                    drv.run_verification()
+                if req.multipoint:
+                    drv.run_multipoint_verification()
+            generate_study_report(study, out_dir, export_winners=True, export_step=False)
+            job.status = "completed"
+            job.message = "Optimization and Pareto report completed"
+        except Exception as exc:
+            job.status = "failed"
+            job.message = str(exc)
+            job.append_log(f"ERROR: {exc}")
+        finally:
+            job.finished_at = time.time()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"job": job.to_dict()}
+
+
+@router.get("/jobs")
+def list_background_jobs() -> dict[str, Any]:
+    return {"jobs": [j.to_dict() for j in studio_state.jobs.values()]}
+
+
+@router.post("/compare")
+def compare_candidates(req: CompareRequest) -> dict[str, Any]:
+    """Generate overlaid 2D cross-sections and aero deltas for 2-4 selected candidates."""
+    study = StudyConfig.from_json(resolve_study_path(req.study_file))
+    k_w = study.optimization.lap_time_drag_weight_k
+    out: list[dict[str, Any]] = []
+    for cand in req.candidates[:4]:
+        params = {str(k): float(v) for k, v in (cand.get("params") or {}).items()}
+        design = study.build_design(params, name=str(cand.get("label", "cand")))
+        geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+        st = geom.stations[0]
+        df = cand.get("downforce_N")
+        dr = cand.get("drag_N")
+        j_val = lap_time_score(float(df), float(dr), k_w) if df is not None and dr is not None else None
+        out.append(
+            {
+                "label": cand.get("label", design.name),
+                "params": params,
+                "downforce_N": df,
+                "drag_N": dr,
+                "ld_ratio": (float(df) / max(float(dr), 1e-6)) if df is not None and dr is not None else None,
+                "lap_time_J": j_val,
+                "cop_z": cand.get("cop_z"),
+                "parts": cand.get("parts") or {},
+                "elements": [
+                    {
+                        "name": el.name,
+                        "contour_zy": [[round(float(z), 5), round(float(y), 5)] for z, y in el.contour_zy],
+                    }
+                    for el in st.elements
+                ],
+            }
+        )
+    return {"rules_box": study.rules_box.to_dict(), "candidates": out}

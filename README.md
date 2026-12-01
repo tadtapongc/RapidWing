@@ -50,6 +50,10 @@ pip install -e ".[2d,dev]"
 
 ## Quick Start
 
+### Launch RapidWing Web Studio (1-Click)
+
+Double-click **`run_app.bat`** (Windows) or run **`./run_app.sh`** (Linux/macOS). It automatically sets up `.venv`, installs dependencies, and opens **RapidWing Studio** at `http://127.0.0.1:8001` (4-tab Wing Designer, HPC Study & Sweep Launcher, Live Pareto/Sweep Explorer, and Side-by-Side Compare & Export).
+
 ### 1. Validate a baseline wing (`< 15 ms`)
 
 ```bash
