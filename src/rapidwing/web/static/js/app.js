@@ -524,10 +524,11 @@ function showTrialInspector(trial) {
   // 2. Async load per-iteration Force History, Residuals & Mesh Health
   if (trial.case_dir) {
     const src = state.activeRunSource || 'local';
+    state.pareto.setTrialTelemetry(trial.trial_id, null, `Loading Trial #${trial.trial_id} Force History & Residuals (${src})...`);
     const q = new URLSearchParams({ case_dir: trial.case_dir, source: src, max_points: '220' });
     api(`/api/runs/trial-telemetry?${q.toString()}`).then(tel => {
       if (!state.selectedTrial || state.selectedTrial.trial_id !== trial.trial_id) return;
-      state.pareto.setTrialTelemetry(trial.trial_id, tel);
+      state.pareto.setTrialTelemetry(trial.trial_id, tel, null);
       const mh = document.getElementById('trial-mesh-health-slot');
       if (!mh) return;
       const m = tel.mesh || {};
@@ -548,11 +549,12 @@ function showTrialInspector(trial) {
         openTrialLogModal(trial.case_dir, mainLog, src);
       });
     }).catch(err => {
+      state.pareto.setTrialTelemetry(trial.trial_id, null, `Trial CFD error: ${err.message}`);
       const mh = document.getElementById('trial-mesh-health-slot');
       if (mh) mh.innerHTML = `<span class="muted" style="font-size:10.5px;">Case telemetry unavailable (${err.message})</span>`;
     });
   } else {
-    state.pareto.setTrialTelemetry(trial.trial_id, null);
+    state.pareto.setTrialTelemetry(trial.trial_id, null, 'No CFD case directory linked to this trial');
   }
 }
 

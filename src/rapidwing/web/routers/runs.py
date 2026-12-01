@@ -685,26 +685,68 @@ def get_trial_telemetry(
     if source == "local":
         cpath = Path(case_dir).resolve()
         runs_root = RUNS_DIR.resolve()
-        if not (cpath.is_dir() and (runs_root in cpath.parents or cpath == runs_root)):
-            raise HTTPException(status_code=404, detail=f"Local trial case not found: {case_dir}")
-        return _collect_local_trial_telemetry(cpath, max_points=max_pts)
+        if cpath.is_dir() and (runs_root in cpath.parents or cpath == runs_root):
+            return _collect_local_trial_telemetry(cpath, max_points=max_pts)
+        # Pulled HPC sweep/study referencing remote case_dir: transparently use SSH if connected
+        if not studio_state.ssh_connected:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Local trial case not found (connect Cluster SSH if this run was pulled from HPC): {case_dir}",
+            )
 
     if not studio_state.ssh_connected:
         raise HTTPException(status_code=400, detail="Connect to Cluster SSH to inspect HPC trial telemetry")
     ssh = studio_state.get_ssh_client()
     root = studio_state.remote_rapidwing_root.rstrip("/")
+    # Self-contained inline script (no fastapi / web extra required on HPC)
     cmd = (
         f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
         "import json\n"
         "from pathlib import Path\n"
-        "from rapidwing.web.routers.runs import _collect_local_trial_telemetry\n"
+        "from rapidfoam.postproc.forces import find_force_files, is_symmetry_case, load_axis_config, read_forces\n"
+        "from rapidfoam.postproc.residuals import find_residual_files, read_residuals\n"
+        "from rapidwing.cfd.evaluator import evaluate_trial\n"
         f"p = Path({case_dir!r})\n"
+        f"if not p.is_absolute(): p = Path({root!r}) / p\n"
+        f"max_pts = {max_pts}\n"
+        "def ds_idx(n, m):\n"
+        "    if n <= m or m < 2: return list(range(n))\n"
+        "    step = (n - 1) / float(m - 1)\n"
+        "    out = sorted({int(round(i * step)) for i in range(m)})\n"
+        "    if out[-1] != n - 1: out.append(n - 1)\n"
+        "    return out\n"
         "if not p.is_dir():\n"
         "    print(json.dumps({'ok': False, 'error': f'Remote case not found: {p}'}))\n"
         "else:\n"
-        f"    res = _collect_local_trial_telemetry(p, max_points={max_pts})\n"
-        "    res['source'] = 'hpc'\n"
-        "    print(json.dumps(res))\n"
+        "    drag_idx, drag_sign, df_idx, df_sign, _, _ = load_axis_config(case_dir=p)\n"
+        "    sym = 2.0 if is_symmetry_case(p) else 1.0\n"
+        "    f_iters, f_df, f_drag = [], [], []\n"
+        "    ff = find_force_files(p)\n"
+        "    if ff:\n"
+        "        ts, drs, dfs = read_forces(ff, drag_idx, drag_sign, df_idx, df_sign)\n"
+        "        idxs = ds_idx(len(ts), max_pts)\n"
+        "        f_iters = [round(float(ts[i]), 2) for i in idxs]\n"
+        "        f_df = [round(float(dfs[i]) * sym, 3) for i in idxs]\n"
+        "        f_drag = [round(float(drs[i]) * sym, 3) for i in idxs]\n"
+        "    win_start = f_iters[max(0, len(f_iters) - max(1, int(len(f_iters) * 0.35)))] if f_iters else None\n"
+        "    r_iters, r_series = [], {}\n"
+        "    rf = find_residual_files(p)\n"
+        "    if rf:\n"
+        "        dd, hdrs = read_residuals(rf)\n"
+        "        rt = dd.get('Time', [])\n"
+        "        idxs = ds_idx(len(rt), max_pts)\n"
+        "        r_iters = [round(float(rt[i]), 2) for i in idxs if rt[i] is not None]\n"
+        "        for h in hdrs:\n"
+        "            if h == 'Time': continue\n"
+        "            if h.lower().endswith('_initial') or h in {'Ux','Uy','Uz','p','k','omega','nuTilda'}:\n"
+        "                short = h.replace('_initial', '')\n"
+        "                vals = dd.get(h, [])\n"
+        "                s_out = [float(vals[i]) if (i < len(vals) and vals[i] is not None and vals[i] > 0) else None for i in idxs]\n"
+        "                if any(x is not None for x in s_out): r_series[short] = s_out\n"
+        "    ev = evaluate_trial(p)\n"
+        "    mesh = {'cell_count': ev.cell_count, 'max_non_ortho': ev.max_non_ortho, 'max_skewness': ev.max_skewness, 'yplus_mean': ev.yplus_mean, 'yplus_max': ev.yplus_max, 'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})}\n"
+        "    logs = sorted(q.name for q in p.glob('log.*') if q.is_file())\n"
+        "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'available_logs': logs}))\n"
         "PY\n"
     )
     rc, out, err = ssh.run_command(cmd, timeout=45.0)
@@ -732,18 +774,23 @@ def get_trial_log(
     if source == "local":
         cpath = Path(case_dir).resolve()
         runs_root = RUNS_DIR.resolve()
-        if not (cpath.is_dir() and runs_root in cpath.parents):
+        if cpath.is_dir() and runs_root in cpath.parents:
+            lpath = cpath / safe_log
+            if not lpath.is_file():
+                raise HTTPException(status_code=404, detail=f"Log file not found: {safe_log}")
+            all_lines = lpath.read_text(encoding="utf-8", errors="replace").splitlines()
+            return {"path": str(lpath), "content": "\n".join(all_lines[-n_lines:])}
+        if not studio_state.ssh_connected:
             raise HTTPException(status_code=404, detail=f"Local case not found: {case_dir}")
-        lpath = cpath / safe_log
-        if not lpath.is_file():
-            raise HTTPException(status_code=404, detail=f"Log file not found: {safe_log}")
-        all_lines = lpath.read_text(encoding="utf-8", errors="replace").splitlines()
-        return {"path": str(lpath), "content": "\n".join(all_lines[-n_lines:])}
 
     if not studio_state.ssh_connected:
         raise HTTPException(status_code=400, detail="Connect to Cluster SSH to read HPC logs")
     ssh = studio_state.get_ssh_client()
-    rpath = f"{case_dir.rstrip('/')}/{safe_log}"
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    base = case_dir.rstrip("/")
+    if not base.startswith("/"):
+        base = f"{root}/{base}"
+    rpath = f"{base}/{safe_log}"
     rc, out, err = ssh.run_command(f"tail -n {n_lines} {shlex.quote(rpath)}", timeout=15.0)
     if rc != 0:
         raise HTTPException(status_code=404, detail=err.strip() or f"Remote log not found: {rpath}")

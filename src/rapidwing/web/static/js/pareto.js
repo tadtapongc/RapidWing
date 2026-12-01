@@ -102,12 +102,24 @@ class ParetoExplorer {
   setSecondaryMode(mode) {
     this.secondaryMode = mode;
     this._syncSecondaryButtons();
+    if (mode === 'cfd' && !this.trialTelemetry && this.runData && (this.runData.trials || []).length) {
+      const trials = this.runData.trials;
+      const pick = trials.find(t => t.trial_id === this.selectedTrialId)
+        || trials.find(t => t.feasible && t.case_dir)
+        || trials.find(t => t.case_dir)
+        || trials[0];
+      if (pick && this.onSelectTrial) {
+        this.selectedTrialId = pick.trial_id;
+        this.onSelectTrial(pick);
+      }
+    }
     this._renderSecondary();
   }
 
-  setTrialTelemetry(trialId, telemetry) {
+  setTrialTelemetry(trialId, telemetry, statusMessage = null) {
     this.selectedTrialId = trialId;
     this.trialTelemetry = telemetry;
+    this.trialTelemetryStatus = statusMessage;
     if (this.secondaryMode === 'cfd') {
       this._renderSecondary();
     }
@@ -525,6 +537,7 @@ class ParetoExplorer {
 
     const tel = this.trialTelemetry;
     if (!tel) {
+      const msg = this.trialTelemetryStatus || 'Click a trial to load per-iteration Force History & Residuals';
       this.secondaryChart = new Chart(ctx, {
         type: 'line',
         data: { labels: [], datasets: [] },
@@ -533,7 +546,7 @@ class ParetoExplorer {
           maintainAspectRatio: false,
           plugins: {
             legend: { display: false },
-            title: { display: true, text: 'Click a trial to load per-iteration Force History & Residuals', color: '#64748b', font: { size: 11.5 } },
+            title: { display: true, text: msg, color: '#94a3b8', font: { size: 11.5 } },
           },
         },
       });
