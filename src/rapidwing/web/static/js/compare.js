@@ -42,10 +42,10 @@ function renderCompareOverlaySVG(svgEl, compareData) {
   svgEl.innerHTML = parts.join('\n');
 }
 
-function renderCompareTable(containerEl, compareData, onDownloadCandidate) {
+function renderCompareTable(containerEl, compareData, onDownloadCandidate, onPinCandidate = null) {
   const cands = (compareData && compareData.candidates) || [];
   if (!cands.length) {
-    containerEl.innerHTML = `<p class="muted">Add 2–4 trials from <strong>Pareto &amp; Sweeps</strong> or <strong>Wing Designer</strong> to compare.</p>`;
+    containerEl.innerHTML = `<p class="muted">Add 1–4 designs from <strong>Runs Archive</strong>, <strong>Pareto &amp; Sweeps</strong>, <strong>Pinned Baselines</strong>, or <strong>Wing Designer</strong> to overlay and compare.</p>`;
     return;
   }
 
@@ -80,11 +80,22 @@ function renderCompareTable(containerEl, compareData, onDownloadCandidate) {
   for (const pk of allParamKeys) {
     html += `<tr><td class="muted">${pk}</td>${cands.map(c => `<td>${fmt(c.params[pk], 4)}</td>`).join('')}</tr>`;
   }
-  html += `<tr><td><strong>Export CAD</strong></td>${cands.map((_, i) => `<td><button class="btn btn-xs btn-primary btn-dl-cand" data-idx="${i}">Download .zip</button></td>`).join('')}</tr>`;
+  html += `<tr><td><strong>Actions</strong></td>${cands.map((_, i) => `
+    <td>
+      <div class="toolbar-row" style="gap:4px;">
+        <button class="btn btn-xs btn-primary btn-dl-cand" data-idx="${i}">CAD .zip</button>
+        ${onPinCandidate ? `<button class="btn btn-xs btn-pin-cand" data-idx="${i}" title="Pin as permanent baseline bookmark">★ Pin</button>` : ''}
+      </div>
+    </td>`).join('')}</tr>`;
   html += `</tbody></table>`;
 
   containerEl.innerHTML = html;
   containerEl.querySelectorAll('.btn-dl-cand').forEach(btn => {
     btn.addEventListener('click', () => onDownloadCandidate(cands[Number(btn.dataset.idx)]));
   });
+  if (onPinCandidate) {
+    containerEl.querySelectorAll('.btn-pin-cand').forEach(btn => {
+      btn.addEventListener('click', () => onPinCandidate(cands[Number(btn.dataset.idx)]));
+    });
+  }
 }

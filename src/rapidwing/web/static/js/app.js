@@ -67,7 +67,10 @@ function switchTab(tabId) {
     refreshRunsList();
     refreshSlurmQueue();
   } else if (tabId === 'tab-compare') {
-    refreshCompareView();
+    refreshArchiveDashboard();
+    if (typeof archiveState !== 'undefined' && archiveState.activePane === 'arch-pane-compare') {
+      refreshCompareView();
+    }
   } else if (tabId === 'tab-launcher') {
     refreshStudioJobs();
   }
@@ -511,19 +514,28 @@ function addToCompare(label, params, metrics = {}) {
     toast('Max 4 designs in comparison; remove one first.', 'err');
     return;
   }
-  state.compareList.push({ label, params: { ...params }, ...metrics });
+  state.compareList.push({
+    label,
+    study_file: metrics.study_file || (state.currentStudy ? state.currentStudy.file : 'rear_wing_3elem.json'),
+    study_config: metrics.study_config || null,
+    params: { ...params },
+    ...metrics,
+  });
   toast(`Added "${label}" to Compare (${state.compareList.length}/4)`, 'ok');
   renderCompareChips();
+  if (typeof updateComparePaneBadge === 'function') updateComparePaneBadge();
 }
 
 function renderCompareChips() {
   const box = document.getElementById('compare-chips');
+  if (!box) return;
   box.innerHTML = state.compareList.map((c, i) => `
     <span class="chip">${c.label} <button data-idx="${i}">&times;</button></span>
   `).join('');
   box.querySelectorAll('button').forEach(b => {
     b.addEventListener('click', () => {
       state.compareList.splice(Number(b.dataset.idx), 1);
+      if (typeof updateComparePaneBadge === 'function') updateComparePaneBadge();
       refreshCompareView();
     });
   });
@@ -531,6 +543,7 @@ function renderCompareChips() {
 
 async function refreshCompareView() {
   renderCompareChips();
+  if (typeof updateComparePaneBadge === 'function') updateComparePaneBadge();
   if (!state.currentStudy) return;
   try {
     const data = await api('/api/runs/compare', {
@@ -541,9 +554,20 @@ async function refreshCompareView() {
       }),
     });
     renderCompareOverlaySVG(document.getElementById('svg-compare-canvas'), data);
-    renderCompareTable(document.getElementById('compare-table-body'), data, (cand) => {
-      downloadDesignZip(state.currentStudy.file, cand.params);
-    });
+    renderCompareTable(
+      document.getElementById('compare-table-body'),
+      data,
+      (cand) => {
+        const orig = state.compareList.find(x => x.label === cand.label) || cand;
+        downloadDesignZip(orig.study_file || state.currentStudy.file, cand.params, 'nominal', {}, orig.study_config || null);
+      },
+      (cand) => {
+        const orig = state.compareList.find(x => x.label === cand.label) || cand;
+        if (typeof pinWingBookmark === 'function') {
+          pinWingBookmark({ ...cand, study_config: orig.study_config || null });
+        }
+      },
+    );
   } catch (err) {
     toast(`Compare failed: ${err.message}`, 'err');
   }
@@ -931,7 +955,10 @@ async function initStudio() {
     downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides, state.draftConfig);
   });
   document.getElementById('btn-add-designer-compare').addEventListener('click', () => {
-    addToCompare(`Designer (${state.attitude})`, state.params);
+    addToCompare(`Designer (${state.attitude})`, state.params, {
+      study_file: state.currentStudy.file,
+      study_config: state.draftConfig ? cloneJson(state.draftConfig) : null,
+    });
   });
   document.getElementById('btn-send-to-launcher').addEventListener('click', () => switchTab('tab-launcher'));
 
@@ -1063,8 +1090,11 @@ async function initStudio() {
 
   document.getElementById('btn-compare-clear').addEventListener('click', () => {
     state.compareList = [];
+    if (typeof updateComparePaneBadge === 'function') updateComparePaneBadge();
     refreshCompareView();
   });
+
+  if (typeof bindArchiveControls === 'function') bindArchiveControls();
 
   // Cluster SSH modal bindings
   const sshModal = document.getElementById('ssh-modal');

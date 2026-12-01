@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import math
 import shlex
+import shutil
 import threading
 import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -71,6 +73,23 @@ class CompareRequest(BaseModel):
     candidates: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PullRemoteRunRequest(BaseModel):
+    name: str
+    kind: Literal["study", "sweep"] = "study"
+
+
+class BookmarkCreateRequest(BaseModel):
+    label: str
+    study_file: str = "rear_wing_3elem.json"
+    study_config: dict[str, Any] | None = None
+    params: dict[str, float] = Field(default_factory=dict)
+    downforce_N: float | None = None
+    drag_N: float | None = None
+    cop_z: float | None = None
+    parts: dict[str, Any] = Field(default_factory=dict)
+    notes: str = ""
+
+
 def _safe_name(raw: str, fallback: str) -> str:
     cleaned = "".join(c if (c.isalnum() or c in "-_") else "_" for c in raw).strip("_")
     return cleaned or fallback
@@ -124,7 +143,7 @@ def list_local_and_remote_runs() -> dict[str, Any]:
                 continue
             if (d / "study.db").is_file():
                 runs.append({"name": d.name, "kind": "study", "source": "local", "path": str(d)})
-            elif (d / "sweep_manifest.json").is_file():
+            elif (d / "sweep_manifest.json").is_file() or (d / "sweep_cached_results.json").is_file():
                 runs.append({"name": d.name, "kind": "sweep", "source": "local", "path": str(d)})
 
     remote_runs: list[dict[str, Any]] = []
@@ -190,7 +209,21 @@ def _attach_pareto_summary(name: str, kind: str, trials: list[dict[str, Any]]) -
 
 
 def _evaluate_local_sweep(run_dir: Path) -> dict[str, Any]:
-    manifest = json.loads((run_dir / "sweep_manifest.json").read_text(encoding="utf-8"))
+    cached_file = run_dir / "sweep_cached_results.json"
+    manifest_file = run_dir / "sweep_manifest.json"
+    if not manifest_file.is_file() and cached_file.is_file():
+        cached = json.loads(cached_file.read_text(encoding="utf-8"))
+        return _attach_pareto_summary(run_dir.name, "sweep", cached.get("trials", []))
+
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    # If this sweep was pulled from HPC without local OpenFOAM case folders, use cached results
+    has_any_local_case = any(
+        row.get("case_dir") and Path(row["case_dir"]).is_dir() for row in manifest
+    )
+    if not has_any_local_case and cached_file.is_file():
+        cached = json.loads(cached_file.read_text(encoding="utf-8"))
+        return _attach_pareto_summary(run_dir.name, "sweep", cached.get("trials", []))
+
     trials: list[dict[str, Any]] = []
     for idx, row in enumerate(manifest):
         cdir = row.get("case_dir")
@@ -552,15 +585,332 @@ def list_background_jobs() -> dict[str, Any]:
     return {"jobs": [j.to_dict() for j in studio_state.jobs.values()]}
 
 
+def _summarize_trials_for_archive(trials: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(trials)
+    feas = [
+        t
+        for t in trials
+        if t.get("feasible") and t.get("downforce_N") is not None and t.get("drag_N") is not None
+    ]
+    running = sum(1 for t in trials if str(t.get("state", "")).upper() in {"RUNNING", "SUBMITTED", "PENDING"})
+    best_df_t = max(feas, key=lambda t: float(t["downforce_N"]), default=None)
+    best_ld_t = max(
+        feas,
+        key=lambda t: float(t["downforce_N"]) / max(float(t["drag_N"]), 1e-6),
+        default=None,
+    )
+    min_drag_t = min(feas, key=lambda t: float(t["drag_N"]), default=None)
+
+    if feas:
+        status = "solving" if running > 0 else "completed"
+    elif running > 0:
+        status = "solving"
+    elif total > 0:
+        status = "failed"
+    else:
+        status = "generated"
+
+    winner = None
+    if best_df_t is not None:
+        df = float(best_df_t["downforce_N"])
+        dr = float(best_df_t["drag_N"])
+        winner = {
+            "trial_id": best_df_t.get("trial_id"),
+            "name": best_df_t.get("name"),
+            "params": best_df_t.get("params") or {},
+            "downforce_N": round(df, 2),
+            "drag_N": round(dr, 2),
+            "ld_ratio": round(df / max(dr, 1e-6), 2),
+            "cop_z": best_df_t.get("cop_z"),
+            "parts": best_df_t.get("parts") or {},
+        }
+
+    return {
+        "status": status,
+        "total_trials": total,
+        "feasible_trials": len(feas),
+        "running_trials": running,
+        "best_downforce_N": round(float(best_df_t["downforce_N"]), 2) if best_df_t else None,
+        "min_drag_N": round(float(min_drag_t["drag_N"]), 2) if min_drag_t else None,
+        "best_ld_ratio": (
+            round(float(best_ld_t["downforce_N"]) / max(float(best_ld_t["drag_N"]), 1e-6), 2)
+            if best_ld_t
+            else None
+        ),
+        "winner": winner,
+    }
+
+
+@router.get("/archive")
+def get_runs_archive() -> dict[str, Any]:
+    """Return a RapidFOAM-style Archive summary of all local & HPC runs (opt, sweep, single case)."""
+    items: list[dict[str, Any]] = []
+    if RUNS_DIR.is_dir():
+        for d in sorted(RUNS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            mtime = d.stat().st_mtime
+            if (d / "study.db").is_file():
+                try:
+                    data = _load_local_study(d)
+                    stats = _summarize_trials_for_archive(data.get("trials", []))
+                    items.append(
+                        {
+                            "name": d.name,
+                            "study_name": data.get("name", d.name),
+                            "kind": "study",
+                            "source": "local",
+                            "path": str(d),
+                            "modified_at": mtime,
+                            "pareto_count": len(data.get("pareto_ids") or []),
+                            **stats,
+                        }
+                    )
+                except Exception as exc:
+                    items.append(
+                        {
+                            "name": d.name,
+                            "study_name": d.name,
+                            "kind": "study",
+                            "source": "local",
+                            "path": str(d),
+                            "modified_at": mtime,
+                            "status": "failed",
+                            "total_trials": 0,
+                            "feasible_trials": 0,
+                            "error": str(exc),
+                        }
+                    )
+            elif (d / "sweep_manifest.json").is_file() or (d / "sweep_cached_results.json").is_file():
+                try:
+                    data = _evaluate_local_sweep(d)
+                    stats = _summarize_trials_for_archive(data.get("trials", []))
+                    items.append(
+                        {
+                            "name": d.name,
+                            "study_name": d.name,
+                            "kind": "sweep",
+                            "source": "local",
+                            "path": str(d),
+                            "modified_at": mtime,
+                            "pareto_count": len(data.get("pareto_ids") or []),
+                            **stats,
+                        }
+                    )
+                except Exception as exc:
+                    items.append(
+                        {
+                            "name": d.name,
+                            "study_name": d.name,
+                            "kind": "sweep",
+                            "source": "local",
+                            "path": str(d),
+                            "modified_at": mtime,
+                            "status": "failed",
+                            "total_trials": 0,
+                            "feasible_trials": 0,
+                            "error": str(exc),
+                        }
+                    )
+            elif (d / "case").is_dir() or (d / "stl").is_dir():
+                cdir = d / "case"
+                status = "generated"
+                df = dr = ld = None
+                if cdir.is_dir():
+                    try:
+                        ev = evaluate_trial(cdir)
+                        if ev.feasible and ev.downforce_N is not None and ev.drag_N is not None:
+                            status = "completed"
+                            df = round(float(ev.downforce_N), 2)
+                            dr = round(float(ev.drag_N), 2)
+                            ld = round(df / max(dr, 1e-6), 2)
+                    except Exception:
+                        pass
+                items.append(
+                    {
+                        "name": d.name,
+                        "study_name": d.name,
+                        "kind": "case",
+                        "source": "local",
+                        "path": str(d),
+                        "modified_at": mtime,
+                        "status": status,
+                        "total_trials": 1,
+                        "feasible_trials": 1 if status == "completed" else 0,
+                        "best_downforce_N": df,
+                        "min_drag_N": dr,
+                        "best_ld_ratio": ld,
+                        "pareto_count": 0,
+                        "winner": None,
+                    }
+                )
+
+    if studio_state.ssh_connected:
+        try:
+            from rapidwing.web.routers.cluster import list_remote_runs
+
+            for r in list_remote_runs().get("runs", []):
+                items.append(
+                    {
+                        "name": r["name"],
+                        "study_name": r["name"],
+                        "kind": r.get("kind", "study"),
+                        "source": "hpc",
+                        "path": r.get("path", ""),
+                        "modified_at": None,
+                        "status": "remote",
+                        "total_trials": None,
+                        "feasible_trials": None,
+                        "best_downforce_N": None,
+                        "min_drag_N": None,
+                        "best_ld_ratio": None,
+                        "pareto_count": 0,
+                        "winner": None,
+                    }
+                )
+        except Exception:
+            pass
+
+    total_trials = sum(int(it.get("total_trials") or 0) for it in items)
+    df_vals = [(float(it["best_downforce_N"]), it["name"]) for it in items if it.get("best_downforce_N") is not None]
+    ld_vals = [(float(it["best_ld_ratio"]), it["name"]) for it in items if it.get("best_ld_ratio") is not None]
+    best_df = max(df_vals, key=lambda x: x[0]) if df_vals else (None, None)
+    best_ld = max(ld_vals, key=lambda x: x[0]) if ld_vals else (None, None)
+
+    return {
+        "summary": {
+            "total_runs": len(items),
+            "local_runs": sum(1 for it in items if it["source"] == "local"),
+            "hpc_runs": sum(1 for it in items if it["source"] == "hpc"),
+            "total_trials": total_trials,
+            "best_downforce_N": best_df[0],
+            "best_downforce_run": best_df[1],
+            "best_ld_ratio": best_ld[0],
+            "best_ld_run": best_ld[1],
+        },
+        "runs": items,
+    }
+
+
+@router.post("/pull-remote")
+def pull_remote_run_to_local(req: PullRemoteRunRequest) -> dict[str, Any]:
+    """Download a remote HPC run's study.db or evaluated sweep results into local ``runs/``."""
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH before pulling HPC runs")
+    safe = _safe_name(req.name, "hpc_run")
+    local_dir = RUNS_DIR / safe
+    local_dir.mkdir(parents=True, exist_ok=True)
+    ssh = studio_state.get_ssh_client()
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    remote_dir = f"{root}/runs/{req.name}"
+
+    if req.kind == "study":
+        remote_db = f"{remote_dir}/study.db"
+        local_db = local_dir / "study.db"
+        ssh.download_file(remote_db, local_db)
+        return {"ok": True, "name": safe, "kind": "study", "local_dir": str(local_dir)}
+
+    # For sweeps, pull evaluated trial results + manifest for instant offline browsing
+    data = _load_remote_run(req.name, "sweep")
+    (local_dir / "sweep_cached_results.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+    try:
+        ssh.download_file(f"{remote_dir}/sweep_manifest.json", local_dir / "sweep_manifest.json")
+    except Exception:
+        pass
+    return {"ok": True, "name": safe, "kind": "sweep", "local_dir": str(local_dir), "n_trials": len(data.get("trials", []))}
+
+
+@router.delete("/local/{name}")
+def delete_local_run(name: str) -> dict[str, Any]:
+    """Delete a local run directory inside ``runs/`` (path-traversal protected)."""
+    safe = Path(name).name
+    if not safe or safe in {".", ".."} or safe.startswith("."):
+        raise HTTPException(status_code=400, detail=f"Invalid run name: {name!r}")
+    target = (RUNS_DIR / safe).resolve()
+    runs_root = RUNS_DIR.resolve()
+    if target.parent != runs_root or not target.is_dir():
+        raise HTTPException(status_code=404, detail=f"Local run not found: {safe}")
+    shutil.rmtree(target)
+    return {"ok": True, "deleted": safe}
+
+
+def _bookmarks_path() -> Path:
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    return RUNS_DIR / ".studio_bookmarks.json"
+
+
+def _read_bookmarks() -> list[dict[str, Any]]:
+    bp = _bookmarks_path()
+    if not bp.is_file():
+        return []
+    try:
+        raw = json.loads(bp.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, list) else []
+    except Exception:
+        return []
+
+
+def _write_bookmarks(items: list[dict[str, Any]]) -> None:
+    _bookmarks_path().write_text(json.dumps(items, indent=2) + "\n", encoding="utf-8")
+
+
+@router.get("/bookmarks")
+def list_bookmarks() -> dict[str, Any]:
+    """List persistent pinned baseline/milestone wing bookmarks."""
+    return {"bookmarks": _read_bookmarks()}
+
+
+@router.post("/bookmarks")
+def create_bookmark(req: BookmarkCreateRequest) -> dict[str, Any]:
+    """Save a pinned wing bookmark for cross-session comparisons."""
+    items = _read_bookmarks()
+    bm = {
+        "id": uuid.uuid4().hex[:10],
+        "label": req.label.strip() or "Pinned Wing",
+        "study_file": req.study_file,
+        "study_config": req.study_config,
+        "params": dict(req.params),
+        "downforce_N": req.downforce_N,
+        "drag_N": req.drag_N,
+        "cop_z": req.cop_z,
+        "parts": dict(req.parts),
+        "notes": req.notes,
+        "created_at": time.time(),
+    }
+    items.insert(0, bm)
+    _write_bookmarks(items[:40])
+    return {"ok": True, "bookmark": bm, "bookmarks": items[:40]}
+
+
+@router.delete("/bookmarks/{bookmark_id}")
+def delete_bookmark(bookmark_id: str) -> dict[str, Any]:
+    """Delete a saved wing bookmark by ID."""
+    items = _read_bookmarks()
+    new_items = [b for b in items if b.get("id") != bookmark_id]
+    if len(new_items) == len(items):
+        raise HTTPException(status_code=404, detail=f"Bookmark not found: {bookmark_id}")
+    _write_bookmarks(new_items)
+    return {"ok": True, "deleted": bookmark_id, "bookmarks": new_items}
+
+
 @router.post("/compare")
 def compare_candidates(req: CompareRequest) -> dict[str, Any]:
-    """Generate overlaid 2D cross-sections and aero deltas for 2-4 selected candidates."""
-    study = StudyConfig.from_json(resolve_study_path(req.study_file))
-    k_w = study.optimization.lap_time_drag_weight_k
+    """Generate overlaid 2D cross-sections and aero deltas for 1-4 candidates (supports cross-study)."""
+    base_study = StudyConfig.from_json(resolve_study_path(req.study_file))
+    k_w = base_study.optimization.lap_time_drag_weight_k
     out: list[dict[str, Any]] = []
     for cand in req.candidates[:4]:
+        if cand.get("study_config"):
+            c_study = StudyConfig.from_dict(cand["study_config"])
+        elif cand.get("study_file"):
+            try:
+                c_study = StudyConfig.from_json(resolve_study_path(str(cand["study_file"])))
+            except Exception:
+                c_study = base_study
+        else:
+            c_study = base_study
         params = {str(k): float(v) for k, v in (cand.get("params") or {}).items()}
-        design = study.build_design(params, name=str(cand.get("label", "cand")))
+        design = c_study.build_design(params, name=str(cand.get("label", "cand")))
         geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
         st = geom.stations[0]
         df = cand.get("downforce_N")
@@ -569,6 +919,7 @@ def compare_candidates(req: CompareRequest) -> dict[str, Any]:
         out.append(
             {
                 "label": cand.get("label", design.name),
+                "study_file": cand.get("study_file") or req.study_file,
                 "params": params,
                 "downforce_N": df,
                 "drag_N": dr,
@@ -585,4 +936,4 @@ def compare_candidates(req: CompareRequest) -> dict[str, Any]:
                 ],
             }
         )
-    return {"rules_box": study.rules_box.to_dict(), "candidates": out}
+    return {"rules_box": base_study.rules_box.to_dict(), "candidates": out}

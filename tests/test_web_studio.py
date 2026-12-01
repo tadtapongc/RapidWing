@@ -228,3 +228,80 @@ def test_studio_live_wing_builder_add_delete_elements_and_airfoil_upload() -> No
     finally:
         if tmp_af_path.exists():
             tmp_af_path.unlink()
+
+
+def test_studio_archive_bookmarks_and_local_run_delete() -> None:
+    import json
+    from fastapi import HTTPException
+    from rapidwing.web.routers.runs import (
+        BookmarkCreateRequest,
+        create_bookmark,
+        delete_bookmark,
+        delete_local_run,
+        get_runs_archive,
+        list_bookmarks,
+    )
+    from rapidwing.web.state import RUNS_DIR
+
+    # 1. Create a temporary synthetic cached sweep run under runs/ and verify Archive sees it
+    tmp_run = RUNS_DIR / "_pytest_archive_sweep"
+    tmp_run.mkdir(parents=True, exist_ok=True)
+    try:
+        (tmp_run / "sweep_cached_results.json").write_text(
+            json.dumps(
+                {
+                    "name": "_pytest_archive_sweep",
+                    "kind": "sweep",
+                    "trials": [
+                        {
+                            "trial_id": 1,
+                            "name": "pt00",
+                            "stage": "explore",
+                            "state": "COMPLETE",
+                            "feasible": True,
+                            "downforce_N": 192.5,
+                            "drag_N": 64.0,
+                            "params": {"flap2.aoa_deg": 56.0},
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        arch = get_runs_archive()
+        assert arch["summary"]["total_runs"] >= 1
+        found = next((r for r in arch["runs"] if r["name"] == "_pytest_archive_sweep"), None)
+        assert found is not None
+        assert found["best_downforce_N"] == pytest.approx(192.5)
+        assert found["winner"] is not None
+
+        # Delete local run cleanly
+        dres = delete_local_run("_pytest_archive_sweep")
+        assert dres["ok"] is True
+        assert not tmp_run.exists()
+    finally:
+        if tmp_run.exists():
+            import shutil
+            shutil.rmtree(tmp_run)
+
+    # Path traversal rejected
+    with pytest.raises(HTTPException):
+        delete_local_run("..secret")
+
+    # 2. Persistent wing bookmarks create / list / delete
+    bm_res = create_bookmark(
+        BookmarkCreateRequest(
+            label="_pytest_baseline",
+            study_file="rear_wing_3elem.json",
+            params={"flap2.aoa_deg": 54.0},
+            downforce_N=188.0,
+            drag_N=61.5,
+        )
+    )
+    bm_id = bm_res["bookmark"]["id"]
+    try:
+        listed = list_bookmarks()["bookmarks"]
+        assert any(b["id"] == bm_id for b in listed)
+    finally:
+        del_res = delete_bookmark(bm_id)
+        assert del_res["ok"] is True

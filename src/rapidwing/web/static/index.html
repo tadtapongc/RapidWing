@@ -46,8 +46,8 @@
         <span>Pareto &amp; Sweeps</span>
       </button>
       <button class="nav-tab" data-tab="tab-compare" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span>Compare &amp; Export</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <span>Archive &amp; Compare</span>
       </button>
     </nav>
 
@@ -772,37 +772,156 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 4: COMPARE & EXPORT ==================== -->
+    <!-- ==================== TAB 4: ARCHIVE & COMPARE ==================== -->
     <section class="tab-pane" id="tab-compare">
+      <!-- 4 Summary Stats Cards (mirrors RapidFOAM Tab 4 Archive) -->
+      <div class="archive-stats-grid">
+        <div class="kpi-card">
+          <div class="kpi-title">Total Runs</div>
+          <div class="kpi-val" id="arch-kpi-runs">0</div>
+          <div class="kpi-sub" id="arch-kpi-runs-sub">Local &amp; HPC storage</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Evaluated Wings</div>
+          <div class="kpi-val" id="arch-kpi-trials">0</div>
+          <div class="kpi-sub">Total CFD trials recorded</div>
+        </div>
+        <div class="kpi-card highlight">
+          <div class="kpi-title">Best Downforce</div>
+          <div class="kpi-val" id="arch-kpi-df">-- <span class="kpi-unit">N</span></div>
+          <div class="kpi-sub" id="arch-kpi-df-sub">No completed runs yet</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Best Efficiency (L/D)</div>
+          <div class="kpi-val" id="arch-kpi-ld">--</div>
+          <div class="kpi-sub" id="arch-kpi-ld-sub">Peak Lift-to-Drag ratio</div>
+        </div>
+      </div>
+
+      <!-- 3-View Switcher Bar -->
       <div class="panel" style="flex-shrink:0;">
-        <div class="panel-header">
-          <div class="toolbar-row">
-            <h3>Shortlist Comparison (up to 4 designs)</h3>
-            <div class="chip-row" id="compare-chips"></div>
+        <div class="panel-header" style="flex-wrap:nowrap;">
+          <div class="toolbar-row" style="flex-wrap:nowrap;">
+            <div class="seg-group" id="archive-view-switcher">
+              <button class="seg-btn active" data-apane="arch-pane-runs">Runs Archive</button>
+              <button class="seg-btn" data-apane="arch-pane-studies">Study Presets</button>
+              <button class="seg-btn" data-apane="arch-pane-compare" id="btn-switch-compare-pane">Compare Overlay (0/4)</button>
+            </div>
+            <span class="badge badge-info" id="archive-count-badge">0 runs</span>
           </div>
-          <div class="toolbar-row">
-            <button class="btn btn-xs" id="btn-compare-clear">Clear All</button>
+          <div class="toolbar-row" style="flex-wrap:nowrap;">
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-archive">Refresh All</button>
           </div>
         </div>
       </div>
 
-      <div class="split-layout">
-        <div class="panel">
+      <!-- VIEW 1: RUNS ARCHIVE TABLE -->
+      <div class="archive-pane active" id="arch-pane-runs">
+        <div class="panel" style="flex:1;">
           <div class="panel-header">
-            <h3>Overlaid 2D Cross-Sections</h3>
-            <span class="muted">Compare slot gaps, overlaps, and flap angles directly</span>
+            <div class="toolbar-row" style="flex:1;">
+              <input type="text" id="archive-search-input" style="width:240px;" placeholder="Search runs by name, study, or status...">
+              <div class="archive-filter-group" id="archive-filter-group">
+                <button class="filter-pill active" data-filter="all">All</button>
+                <button class="filter-pill" data-filter="study">Optimization</button>
+                <button class="filter-pill" data-filter="sweep">1D Sweep</button>
+                <button class="filter-pill" data-filter="case">Single Case</button>
+                <button class="filter-pill" data-filter="local">Local</button>
+                <button class="filter-pill" data-filter="hpc">HPC</button>
+              </div>
+            </div>
           </div>
-          <div class="viewport-stage">
-            <svg id="svg-compare-canvas" viewBox="0 0 900 540" preserveAspectRatio="xMidYMid meet"></svg>
+          <div class="panel-body" style="padding:0;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Run &amp; Type</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Trials / Feasible</th>
+                  <th>Best Aero (DF / Drag / L/D)</th>
+                  <th>Modified</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="archive-runs-tbody">
+                <tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">Loading runs archive...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 2: STUDY PRESETS LIBRARY -->
+      <div class="archive-pane" id="arch-pane-studies">
+        <div class="panel" style="flex:1;">
+          <div class="panel-header">
+            <div class="toolbar-row">
+              <input type="text" id="studies-search-input" style="width:240px;" placeholder="Search study presets...">
+              <span class="muted">Blueprint configs stored in <span class="mono">studies/*.json</span></span>
+            </div>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-xs" id="btn-archive-open-json">Open JSON Drawer</button>
+            </div>
+          </div>
+          <div class="panel-body" style="padding:0;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Study Name &amp; File</th>
+                  <th>Wing &amp; Elements</th>
+                  <th>Span &amp; Mode</th>
+                  <th>Opt Vars</th>
+                  <th>CFD Setup</th>
+                  <th>Linked Runs</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="archive-studies-tbody">
+                <tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">Loading study presets...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 3: COMPARE OVERLAY & PINNED BOOKMARKS -->
+      <div class="archive-pane" id="arch-pane-compare">
+        <div class="panel" style="flex-shrink:0;">
+          <div class="panel-header">
+            <div class="toolbar-row">
+              <h3>Shortlist (up to 4)</h3>
+              <div class="chip-row" id="compare-chips"></div>
+            </div>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-xs" id="btn-pin-designer-bookmark" title="Save current Tab 1 wing permanently as a baseline bookmark">+ Pin Current Wing</button>
+              <button class="btn btn-xs" id="btn-compare-clear">Clear All</button>
+            </div>
+          </div>
+          <div class="bookmarks-strip" id="bookmarks-strip">
+            <span class="muted" style="font-size:11px;">Pinned Baselines:</span>
+            <div class="chip-row" id="bookmarks-chips"><span class="muted">None pinned yet</span></div>
           </div>
         </div>
 
-        <div class="panel">
-          <div class="panel-header">
-            <h3>Aerodynamic &amp; Parameter Delta Table</h3>
+        <div class="split-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Overlaid 2D Cross-Sections</h3>
+              <span class="muted">Cross-run slot gaps, overlaps &amp; flap angle comparison</span>
+            </div>
+            <div class="viewport-stage">
+              <svg id="svg-compare-canvas" viewBox="0 0 900 540" preserveAspectRatio="xMidYMid meet"></svg>
+            </div>
           </div>
-          <div class="panel-body" id="compare-table-body">
-            <p class="muted">Add 2–4 trials from <strong>Pareto &amp; Sweeps</strong> or <strong>Wing Designer</strong> to overlay their geometries and compare aerodynamic deltas.</p>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Aerodynamic &amp; Parameter Delta Table</h3>
+            </div>
+            <div class="panel-body" id="compare-table-body">
+              <p class="muted">Add 1–4 designs from <strong>Runs Archive</strong>, <strong>Pareto &amp; Sweeps</strong>, <strong>Pinned Baselines</strong>, or <strong>Wing Designer</strong> to overlay and export CAD.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -920,6 +1039,7 @@
   <script src="js/pareto.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/wing_builder.js"></script>
+  <script src="js/archive.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

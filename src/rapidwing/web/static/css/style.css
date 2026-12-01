@@ -1075,3 +1075,81 @@ pre.log-box {
   color: var(--text-primary);
   cursor: pointer;
 }
+
+/* ============================================================
+   Tab 4: Archive & Compare Dashboard (RapidFOAM Parity)
+   ============================================================ */
+.archive-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.archive-pane {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+.archive-pane.active { display: flex; }
+
+.archive-filter-group {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.filter-pill {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+.filter-pill:hover { color: var(--text-primary); border-color: var(--border-hover); }
+.filter-pill.active {
+  background: var(--accent-primary-subtle);
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.5);
+  font-weight: 600;
+}
+
+.bookmarks-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-input);
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.bookmark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface-raised);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: #fde68a;
+}
+.bookmark-chip button {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+}
+.bookmark-chip button:hover { color: var(--text-primary); }
+.bookmark-chip button.bm-del:hover { color: var(--accent-danger); }
