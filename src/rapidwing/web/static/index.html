@@ -657,12 +657,12 @@
 
     <!-- ==================== TAB 3: PARETO & SWEEPS EXPLORER ==================== -->
     <section class="tab-pane" id="tab-pareto">
-      <!-- Top Telemetry Bar (mirrors RapidFOAM Tab 3) -->
-      <div class="panel" style="flex-shrink:0;">
+      <!-- Sticky Top Telemetry & Quick Trial Switcher Bar -->
+      <div class="panel telemetry-sticky-bar">
         <div class="panel-header">
           <div class="toolbar-row">
             <h3>Run Explorer</h3>
-            <select id="run-selector" style="min-width:240px;"></select>
+            <select id="run-selector" style="min-width:210px; max-width:260px;"></select>
             <button class="btn btn-ghost btn-xs" id="btn-refresh-runs">Refresh</button>
             <button class="btn btn-xs" id="btn-toggle-live-sync" title="Auto-refresh run & SLURM queue every 5s">
               <span class="live-dot" id="live-sync-dot"></span>
@@ -670,14 +670,19 @@
             </button>
             <button class="btn btn-secondary btn-xs" id="btn-export-run-csv">Export CSV</button>
             <div class="seg-group">
-              <button class="seg-btn active" id="btn-chart-pareto">Pareto (DF vs Drag)</button>
-              <button class="seg-btn" id="btn-chart-sweep">1D Sweep Curves</button>
+              <button class="seg-btn active" id="btn-chart-pareto">Pareto</button>
+              <button class="seg-btn" id="btn-chart-sweep">1D Sweep</button>
             </div>
           </div>
           <div class="toolbar-row">
-            <span class="muted" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance">Lap-Time <strong class="mono">k</strong>:</span>
-            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:105px;">
-            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:30px;">2.0</span>
+            <span class="muted" title="Switch inspected trial (or use Left/Right arrow keys)">Trial:</span>
+            <button class="btn btn-xs" id="btn-trial-prev" title="Previous trial (←)">&lsaquo;</button>
+            <select id="trial-quick-select" style="min-width:170px; max-width:230px; padding:3px 7px; font-size:11px;"></select>
+            <button class="btn btn-xs" id="btn-trial-next" title="Next trial (→)">&rsaquo;</button>
+            <button class="btn btn-xs btn-secondary" id="btn-trial-best-j" title="Jump to Best Lap-Time J winner">Best J</button>
+            <span class="muted" style="margin-left:4px;" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance"><strong class="mono">k</strong>:</span>
+            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:82px;">
+            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:24px;">2.0</span>
             <span class="badge badge-valid" id="lap-winner-badge">Best J: --</span>
           </div>
         </div>
@@ -730,42 +735,20 @@
         </div>
       </div>
 
-      <div class="split-layout">
-        <!-- Left: Primary Chart + 4-Mode Secondary Telemetry Chart -->
+      <!-- SECTION 1: Main Pareto/Sweep Chart + Trial Inspector (Spacious Hero Row) -->
+      <div class="telemetry-hero-grid">
         <div class="panel">
+          <div class="panel-header">
+            <h3 id="main-chart-title">Pareto Frontier &amp; Iso-Lap-Time Contours</h3>
+            <span class="muted mono" id="fidelity-corr-text"></span>
+          </div>
           <div class="panel-body">
-            <div class="chart-wrap">
+            <div class="chart-wrap-lg">
               <canvas id="main-pareto-chart"></canvas>
-            </div>
-            <div style="margin-top:10px; border-top:1px solid var(--border-subtle); padding-top:8px;">
-              <div class="toolbar-row" style="justify-content:space-between; margin-bottom:6px;">
-                <div class="toolbar-row" style="gap:6px;">
-                  <div class="seg-group" id="secondary-mode-group">
-                    <button class="seg-btn active" data-smode="parts">Per-Element</button>
-                    <button class="seg-btn" data-smode="hv">Hypervolume</button>
-                    <button class="seg-btn" data-smode="sensitivity">Sensitivity</button>
-                    <button class="seg-btn" data-smode="cfd">Trial CFD</button>
-                  </div>
-                  <select id="sens-param-select" style="display:none; padding:3px 10px 3px 7px; font-size:11px; min-width:145px;"></select>
-                  <div class="seg-group" id="sens-metric-group" style="display:none;">
-                    <button class="seg-btn active" data-smetric="downforce_N">DF</button>
-                    <button class="seg-btn" data-smetric="ld_ratio">L/D</button>
-                  </div>
-                  <div class="seg-group" id="cfd-submode-group" style="display:none;">
-                    <button class="seg-btn active" data-cfdmode="forces">Forces</button>
-                    <button class="seg-btn" data-cfdmode="residuals">Residuals</button>
-                  </div>
-                </div>
-                <span class="muted mono" id="fidelity-corr-text"></span>
-              </div>
-              <div class="chart-wrap-sm">
-                <canvas id="secondary-chart"></canvas>
-              </div>
             </div>
           </div>
         </div>
 
-        <!-- Right: Trial Inspector (with Mini 2D + CoP + Logs) & Filterable/Sortable Trials Table -->
         <div class="panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
             <h3 id="inspector-title" style="overflow:hidden; text-overflow:ellipsis;">Trial Inspector</h3>
@@ -778,47 +761,123 @@
           </div>
           <div class="panel-body" id="trial-inspector-body">
             <div id="inspector-detail-slot">
-              <p class="muted">Click any point on the chart or row below to inspect aerodynamics, mini 2D + CoP, mesh health, convergence, and solver logs.</p>
-            </div>
-            <div class="toolbar-row" style="justify-content:space-between; margin:8px 0 6px;">
-              <div class="archive-filter-group" id="trials-filter-group">
-                <button class="filter-pill active" data-tfilter="all">All</button>
-                <button class="filter-pill" data-tfilter="pareto">Pareto</button>
-                <button class="filter-pill" data-tfilter="feasible">Feasible</button>
-                <button class="filter-pill" data-tfilter="verify">Stage 2</button>
-                <button class="filter-pill" data-tfilter="failed">Failed</button>
-              </div>
-              <span class="muted mono" style="font-size:10.5px;" id="trials-table-count"></span>
-            </div>
-            <div style="max-height:290px; overflow-y:auto;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th class="sortable-th" data-sort="trial_id">ID</th>
-                    <th>State</th>
-                    <th class="sortable-th" data-sort="downforce_N">DF(N)</th>
-                    <th class="sortable-th" data-sort="drag_N">Drag</th>
-                    <th class="sortable-th" data-sort="ld_ratio">L/D</th>
-                    <th class="sortable-th" data-sort="downforce_drift_pct">Drift%</th>
-                  </tr>
-                </thead>
-                <tbody id="trials-table-body"></tbody>
-              </table>
+              <p class="muted">Click any point on the charts or a trial row below to inspect aerodynamics, 2D wing + CoP, per-element load share, mesh health, convergence, and solver logs.</p>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Live SLURM Queue Strip -->
-      <div class="slurm-strip">
-        <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
-          <strong style="font-family:var(--font-brand); font-size:11.5px; text-transform:uppercase; letter-spacing:0.04em;">Live HPC SLURM Queue</strong>
+      <!-- SECTION 2: 2x2 Full-Size Telemetry Charts Grid (mirrors RapidFOAM .charts-grid) -->
+      <div class="telemetry-charts-grid">
+        <!-- Card 1: Per-Element Downforce Split -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Per-Element Downforce Split</h3>
+            <span class="muted">Stall diagnostic across elements</span>
+          </div>
+          <div class="panel-body">
+            <div class="chart-wrap-md">
+              <canvas id="chart-parts-split"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Parameter Sensitivity & Hypervolume -->
+        <div class="panel">
+          <div class="panel-header" style="flex-wrap:nowrap;">
+            <div class="toolbar-row" style="gap:6px; flex-wrap:nowrap;">
+              <div class="seg-group" id="analysis-mode-group">
+                <button class="seg-btn active" data-amode="sensitivity">Sensitivity</button>
+                <button class="seg-btn" data-amode="hv">Hypervolume</button>
+              </div>
+              <select id="sens-param-select" style="padding:3px 10px 3px 7px; font-size:11px; min-width:135px;"></select>
+            </div>
+            <div class="seg-group" id="sens-metric-group">
+              <button class="seg-btn active" data-smetric="downforce_N">DF</button>
+              <button class="seg-btn" data-smetric="ld_ratio">L/D</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div class="chart-wrap-md">
+              <canvas id="chart-analysis"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Selected Trial — Force Convergence History -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Trial Force History</h3>
+            <span class="muted mono" id="trial-forces-subtitle">Select a trial to view iteration history</span>
+          </div>
+          <div class="panel-body">
+            <div class="chart-wrap-md">
+              <canvas id="chart-trial-forces"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 4: Selected Trial — Equation Residuals (Log Scale) -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Trial Equation Residuals</h3>
+            <span class="muted mono" id="trial-residuals-subtitle">Ux · Uy · Uz · p · k · ω (log scale)</span>
+          </div>
+          <div class="panel-body">
+            <div class="chart-wrap-md">
+              <canvas id="chart-trial-residuals"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 3: Full-Width Filterable & Sortable Trials Table -->
+      <div class="panel" style="flex-shrink:0;">
+        <div class="panel-header">
+          <div class="toolbar-row">
+            <h3>All Evaluated Trials</h3>
+            <div class="archive-filter-group" id="trials-filter-group">
+              <button class="filter-pill active" data-tfilter="all">All</button>
+              <button class="filter-pill" data-tfilter="running">Running</button>
+              <button class="filter-pill" data-tfilter="pareto">Pareto</button>
+              <button class="filter-pill" data-tfilter="feasible">Feasible</button>
+              <button class="filter-pill" data-tfilter="verify">Stage 2</button>
+              <button class="filter-pill" data-tfilter="failed">Failed</button>
+            </div>
+          </div>
+          <span class="muted mono" id="trials-table-count">0 trials</span>
+        </div>
+        <div class="panel-body" style="padding:0; max-height:360px; overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="sortable-th" data-sort="trial_id">ID</th>
+                <th>Name</th>
+                <th>State</th>
+                <th class="sortable-th" data-sort="downforce_N">Downforce (N)</th>
+                <th class="sortable-th" data-sort="drag_N">Drag (N)</th>
+                <th class="sortable-th" data-sort="ld_ratio">L/D</th>
+                <th>CoP z (m)</th>
+                <th class="sortable-th" data-sort="downforce_drift_pct">Drift %</th>
+                <th>Cells</th>
+                <th>y+</th>
+              </tr>
+            </thead>
+            <tbody id="trials-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SECTION 4: Live HPC SLURM Queue -->
+      <div class="panel" style="flex-shrink:0; margin-bottom:12px;">
+        <div class="panel-header">
+          <h3>Live HPC SLURM Queue</h3>
           <div class="toolbar-row">
             <span class="muted" id="slurm-queue-summary">Connect Cluster SSH to monitor live SLURM jobs</span>
             <button class="btn btn-ghost btn-xs" id="btn-refresh-slurm">Refresh Queue</button>
           </div>
         </div>
-        <div id="slurm-queue-table-wrap"></div>
+        <div class="panel-body" id="slurm-queue-table-wrap"></div>
       </div>
     </section>
 

@@ -543,7 +543,7 @@ function showTrialInspector(trial) {
         </div>
       `;
       document.getElementById('btn-show-trial-cfd')?.addEventListener('click', () => {
-        state.pareto.setSecondaryMode('cfd');
+        document.getElementById('chart-trial-forces')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
       document.getElementById('btn-view-trial-log')?.addEventListener('click', () => {
         openTrialLogModal(trial.case_dir, mainLog, src);
