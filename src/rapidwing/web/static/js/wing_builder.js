@@ -77,6 +77,38 @@ function normalizeDraftConfig(rawConfig) {
   cfg.stations = Array.isArray(cfg.stations) ? cfg.stations : [];
   cfg.design_space = ds;
 
+  cfg.cfd = {
+    explore_fidelity: 'fast',
+    verify_fidelity: 'standard',
+    verify_top_k: 5,
+    velocity: 20.0,
+    ground_mode: cfg.wing_type === 'front' ? 'moving' : 'slip',
+    turbulence_intensity: 0.005,
+    force_refs: { Aref: 1.0, lRef: 1.0, CofR: [0.0, 0.85, -0.15] },
+    domain_box: { min: [0.0, -1.5, -4.5], max: [2.0, 2.5, 2.0] },
+    base_cell_size: 0.045,
+    mesh_params: { auto_gap: true, max_surface_level: 6 },
+    snap: { multiRegionFeatureSnap: true },
+    n_procs: 16,
+    ...(cfg.cfd || {}),
+  };
+  cfg.cfd.force_refs = { Aref: 1.0, lRef: 1.0, CofR: [0.0, 0.85, -0.15], ...(cfg.cfd.force_refs || {}) };
+  cfg.cfd.domain_box = cfg.cfd.domain_box || { min: [0.0, -1.5, -4.5], max: [2.0, 2.5, 2.0] };
+  cfg.cfd.mesh_params = { auto_gap: true, max_surface_level: 6, ...(cfg.cfd.mesh_params || {}) };
+
+  cfg.optimization = {
+    sampler: 'qlognehvi',
+    dispatch: 'async',
+    max_concurrent: 4,
+    warmup_sobol_trials: 16,
+    n_trials: 48,
+    min_downforce_N: 80.0,
+    lap_time_drag_weight_k: 2.0,
+    max_accept_drift_pct: 1.5,
+    max_accept_std_pct: 5.0,
+    ...(cfg.optimization || {}),
+  };
+
   const elems = Array.isArray(cfg.elements) && cfg.elements.length ? cfg.elements : [
     { name: 'mainplane', airfoil: 's1223', chord: 0.30, aoa_deg: 8.0, te_thickness_mm: 1.8, min_spar_thickness_mm: 18.0 },
   ];
@@ -84,21 +116,21 @@ function normalizeDraftConfig(rawConfig) {
   const mainChord = Number(elems[0].chord ?? 0.30);
   cfg.elements = elems.map((el, idx) => {
     const pfx = `${el.name}.`;
-    const chord = el.chord != null
+    const fallbackChord = el.chord != null
       ? Number(el.chord)
       : (el.chord_ratio != null ? Number(el.chord_ratio) * mainChord : 0.18);
     const out = {
       ...el,
       name: String(el.name || (idx === 0 ? 'mainplane' : `flap${idx}`)),
       airfoil: typeof el.airfoil === 'string' ? el.airfoil : (el.airfoil?.name || 's1223'),
-      chord: roundTo(mid(`${pfx}chord`, chord), 5),
-      aoa_deg: roundTo(mid(`${pfx}aoa_deg`, el.aoa_deg != null ? Number(el.aoa_deg) : idx * 18.0 + 8.0), 3),
+      chord: roundTo(el.chord != null ? Number(el.chord) : mid(`${pfx}chord`, fallbackChord), 5),
+      aoa_deg: roundTo(el.aoa_deg != null ? Number(el.aoa_deg) : mid(`${pfx}aoa_deg`, idx * 18.0 + 8.0), 3),
       te_thickness_mm: Number(el.te_thickness_mm ?? 1.5),
       min_spar_thickness_mm: Number(el.min_spar_thickness_mm ?? (idx === 0 ? 18.0 : 8.0)),
     };
     if (idx > 0) {
-      out.slot_gap = roundTo(mid(`${pfx}slot_gap`, el.slot_gap != null ? Number(el.slot_gap) : 0.012), 5);
-      out.slot_overlap = roundTo(mid(`${pfx}slot_overlap`, el.slot_overlap != null ? Number(el.slot_overlap) : 0.008), 5);
+      out.slot_gap = roundTo(el.slot_gap != null ? Number(el.slot_gap) : mid(`${pfx}slot_gap`, 0.012), 5);
+      out.slot_overlap = roundTo(el.slot_overlap != null ? Number(el.slot_overlap) : mid(`${pfx}slot_overlap`, 0.008), 5);
     } else {
       delete out.slot_gap;
       delete out.slot_overlap;
@@ -276,6 +308,9 @@ class WingBuilderUI {
     this.state.draftDirty = isDirty;
     const pill = document.getElementById('unsaved-pill');
     if (pill) pill.classList.toggle('visible', Boolean(isDirty));
+    if (isDirty && typeof syncDraftToJsonDrawer === 'function') {
+      syncDraftToJsonDrawer();
+    }
   }
 
   emitChange(immediate = false) {
@@ -292,6 +327,39 @@ class WingBuilderUI {
     this.renderEndplateAndFootplate();
     this.renderRulesInputs();
     this.renderExportFields();
+    this.renderCfdAndOptSettings();
+  }
+
+  // -------------------- TAB 2: CFD & OPTIMIZATION SETTINGS --------------------
+  renderCfdAndOptSettings() {
+    const cfg = this.state.draftConfig;
+    if (!cfg || !document.getElementById('cfd-velocity')) return;
+    const cfd = cfg.cfd;
+    const opt = cfg.optimization;
+    const dom = cfd.domain_box;
+    const cofr = cfd.force_refs.CofR || [0, 0.85, -0.15];
+
+    document.getElementById('cfd-velocity').value = Number(cfd.velocity ?? 20.0);
+    document.getElementById('cfd-ground-mode').value = cfd.ground_mode === 'moving' ? 'moving' : 'slip';
+    document.getElementById('cfd-nprocs').value = Number(cfd.n_procs ?? 16);
+    document.getElementById('cfd-base-cell').value = Number(cfd.base_cell_size ?? 0.045);
+    document.getElementById('cfd-max-level').value = Number(cfd.mesh_params?.max_surface_level ?? 6);
+    document.getElementById('cfd-verify-topk').value = Number(cfd.verify_top_k ?? 5);
+
+    document.getElementById('cfd-dom-xmin').value = Number(dom.min[0]);
+    document.getElementById('cfd-dom-ymin').value = Number(dom.min[1]);
+    document.getElementById('cfd-dom-zmin').value = Number(dom.min[2]);
+    document.getElementById('cfd-dom-xmax').value = Number(dom.max[0]);
+    document.getElementById('cfd-dom-ymax').value = Number(dom.max[1]);
+    document.getElementById('cfd-dom-zmax').value = Number(dom.max[2]);
+
+    document.getElementById('cfd-cofr-x').value = Number(cofr[0]);
+    document.getElementById('cfd-cofr-y').value = Number(cofr[1]);
+    document.getElementById('cfd-cofr-z').value = Number(cofr[2]);
+
+    document.getElementById('opt-min-df').value = opt.min_downforce_N != null ? Number(opt.min_downforce_N) : 0;
+    document.getElementById('opt-max-drift').value = Number(opt.max_accept_drift_pct ?? 1.5);
+    document.getElementById('opt-max-std').value = Number(opt.max_accept_std_pct ?? 5.0);
   }
 
   // -------------------- SUB-TAB 1: ELEMENTS --------------------
@@ -322,13 +390,13 @@ class WingBuilderUI {
 
       card.innerHTML = `
         <div class="elem-card-header">
-          <div class="toolbar-row" style="gap:6px;">
-            <span style="width:9px; height:9px; border-radius:2px; background:${color}; display:inline-block;"></span>
+          <div class="toolbar-row" style="gap:5px; flex-wrap:nowrap; min-width:0; flex:1;">
+            <span style="width:8px; height:8px; border-radius:2px; background:${color}; display:inline-block; flex-shrink:0;"></span>
             <input type="text" class="elem-name-input" data-role="name" value="${el.name}" title="Element name">
-            <span class="badge badge-info">${idx === 0 ? 'MAIN' : `FLAP ${idx}`}</span>
+            <span class="badge badge-info" style="flex-shrink:0;">${idx === 0 ? 'MAIN' : `F${idx}`}</span>
           </div>
-          <div class="toolbar-row" style="gap:5px;">
-            <select data-role="airfoil" style="width:118px; padding:3px 6px; font-size:11px;" title="Airfoil profile">
+          <div class="toolbar-row" style="gap:4px; flex-wrap:nowrap; flex-shrink:0;">
+            <select data-role="airfoil" style="width:94px; padding:3px 5px; font-size:11px;" title="Airfoil profile">
               ${afOptions}
             </select>
             ${elems.length > 1 ? `<button class="btn btn-danger btn-xs" data-role="delete" title="Delete ${el.name}">&times;</button>` : ''}
@@ -805,7 +873,8 @@ class WingBuilderUI {
     document.getElementById('wb-wing-type').addEventListener('change', (e) => {
       const cfg = this.state.draftConfig;
       cfg.wing_type = e.target.value;
-      if (cfg.cfd) cfg.cfd.ground_mode = cfg.wing_type === 'front' ? 'moving' : 'free';
+      if (cfg.cfd) cfg.cfd.ground_mode = cfg.wing_type === 'front' ? 'moving' : 'slip';
+      this.renderCfdAndOptSettings();
       this.emitChange(true);
     });
 
@@ -973,5 +1042,46 @@ class WingBuilderUI {
       const fn = document.getElementById('wb-save-filename').value.trim() || 'custom_wing.json';
       this.cb.onSave(fn);
     });
+
+    // Tab 2: CFD, Wind Tunnel & Optimization Quality Settings bindings
+    const bindNum = (id, fn, triggerPreview = false) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isFinite(v)) return;
+        fn(v);
+        if (triggerPreview) this.emitChange(true);
+        else this.markDirty(true);
+      });
+    };
+    bindNum('cfd-velocity', v => { this.state.draftConfig.cfd.velocity = Math.max(1, v); });
+    bindNum('cfd-nprocs', v => { this.state.draftConfig.cfd.n_procs = Math.max(1, Math.round(v)); });
+    bindNum('cfd-base-cell', v => { this.state.draftConfig.cfd.base_cell_size = Math.max(0.005, v); });
+    bindNum('cfd-max-level', v => { this.state.draftConfig.cfd.mesh_params.max_surface_level = Math.max(1, Math.round(v)); });
+    bindNum('cfd-verify-topk', v => { this.state.draftConfig.cfd.verify_top_k = Math.max(1, Math.round(v)); });
+
+    const gmEl = document.getElementById('cfd-ground-mode');
+    if (gmEl) {
+      gmEl.addEventListener('change', (e) => {
+        this.state.draftConfig.cfd.ground_mode = e.target.value;
+        this.emitChange(true);
+      });
+    }
+
+    bindNum('cfd-dom-xmin', v => { this.state.draftConfig.cfd.domain_box.min[0] = v; }, true);
+    bindNum('cfd-dom-ymin', v => { this.state.draftConfig.cfd.domain_box.min[1] = v; }, true);
+    bindNum('cfd-dom-zmin', v => { this.state.draftConfig.cfd.domain_box.min[2] = v; }, true);
+    bindNum('cfd-dom-xmax', v => { this.state.draftConfig.cfd.domain_box.max[0] = v; }, true);
+    bindNum('cfd-dom-ymax', v => { this.state.draftConfig.cfd.domain_box.max[1] = v; }, true);
+    bindNum('cfd-dom-zmax', v => { this.state.draftConfig.cfd.domain_box.max[2] = v; }, true);
+
+    bindNum('cfd-cofr-x', v => { this.state.draftConfig.cfd.force_refs.CofR[0] = v; });
+    bindNum('cfd-cofr-y', v => { this.state.draftConfig.cfd.force_refs.CofR[1] = v; });
+    bindNum('cfd-cofr-z', v => { this.state.draftConfig.cfd.force_refs.CofR[2] = v; });
+
+    bindNum('opt-min-df', v => { this.state.draftConfig.optimization.min_downforce_N = v > 0 ? v : null; });
+    bindNum('opt-max-drift', v => { this.state.draftConfig.optimization.max_accept_drift_pct = Math.max(0.1, v); });
+    bindNum('opt-max-std', v => { this.state.draftConfig.optimization.max_accept_std_pct = Math.max(0.1, v); });
   }
 }

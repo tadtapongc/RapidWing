@@ -96,6 +96,7 @@ function loadStudyPreset(studyFile) {
   }
   renderBoundsTable();
   renderSweepParamSelect();
+  syncDraftToJsonDrawer(true);
   syncAttitudeButtons();
   requestPreview();
 }
@@ -274,6 +275,7 @@ function renderBoundsTable() {
         if (!Number.isFinite(v)) return;
         ds[k][inp.dataset.boundSide === 'lo' ? 0 : 1] = v;
         if (state.wingBuilder) state.wingBuilder.markDirty(true);
+        syncDraftToJsonDrawer();
       });
     });
     tr.querySelector('[data-bound-del]').addEventListener('click', () => {
@@ -281,6 +283,7 @@ function renderBoundsTable() {
       if (state.wingBuilder) state.wingBuilder.markDirty(true);
       renderBoundsTable();
       renderSweepParamSelect();
+      syncDraftToJsonDrawer();
     });
     tbody.appendChild(tr);
   }
@@ -572,41 +575,126 @@ async function reloadStudiesList(selectFile = null) {
   }
 }
 
-function setJsonStatus(badgeClass, badgeText, msgText, countsText = '') {
+function setJsonStatus(badgeClass, badgeText, msgText, countsText = null) {
+  const bar = document.getElementById('json-status-bar');
   const badge = document.getElementById('json-schema-badge');
-  badge.className = `badge ${badgeClass}`;
-  badge.textContent = badgeText;
-  document.getElementById('json-status-msg').textContent = msgText;
+  if (bar) {
+    bar.classList.remove('ok', 'warn', 'error');
+    if (badgeClass === 'badge-valid') bar.classList.add('ok');
+    else if (badgeClass === 'badge-invalid') bar.classList.add('error');
+    else bar.classList.add('warn');
+  }
+  if (badge) {
+    badge.className = `badge ${badgeClass}`;
+    badge.textContent = badgeText;
+  }
+  const msgEl = document.getElementById('json-status-msg');
+  if (msgEl) msgEl.textContent = msgText;
   if (countsText !== null) {
-    document.getElementById('json-summary-counts').textContent = countsText;
+    const cntEl = document.getElementById('json-summary-counts');
+    if (cntEl) cntEl.textContent = countsText;
   }
 }
 
-function openJsonEditor() {
-  if (!state.currentStudy) return;
-  const modal = document.getElementById('json-modal');
+/**
+ * RapidFOAM-style Visual -> JSON real-time sync.
+ * Skips overwriting textarea while the user is actively typing in it (unless force=true).
+ */
+function syncDraftToJsonDrawer(force = false) {
   const ta = document.getElementById('json-editor-textarea');
-  const fname = state.currentStudy.file;
-  const cfg = state.draftConfig || state.currentStudy.config;
+  if (!ta || !state.draftConfig) return;
+  if (state.isSyncingFromJson && !force) return;
 
-  ta.value = JSON.stringify(cfg, null, 2) + '\n';
-  document.getElementById('json-active-file-badge').textContent = fname;
-  document.getElementById('json-save-filename').value = fname;
+  const fname = state.currentStudy ? state.currentStudy.file : 'custom_wing.json';
+  const badge = document.getElementById('json-active-file-badge');
+  if (badge) badge.textContent = fname;
+
+  const fnInp = document.getElementById('json-save-filename');
+  if (fnInp && (force || document.activeElement !== fnInp)) fnInp.value = fname;
 
   const delBtn = document.getElementById('btn-json-delete');
-  const isProtected = PROTECTED_STUDIES.has(fname);
-  delBtn.style.display = isProtected ? 'none' : 'inline-flex';
-  delBtn.disabled = isProtected;
+  if (delBtn) {
+    const isProtected = PROTECTED_STUDIES.has(fname);
+    delBtn.style.display = isProtected ? 'none' : 'inline-flex';
+    delBtn.disabled = isProtected;
+  }
 
   const syncBtn = document.getElementById('btn-json-sync-hpc');
-  syncBtn.disabled = !state.sshConnected;
-  syncBtn.title = state.sshConnected
-    ? 'Save & upload study JSON to connected HPC cluster'
-    : 'Connect to Cluster SSH first to sync study JSON';
+  if (syncBtn) {
+    syncBtn.disabled = !state.sshConnected;
+    syncBtn.title = state.sshConnected
+      ? 'Save & upload study JSON to connected HPC cluster'
+      : 'Connect to Cluster SSH first to sync study JSON';
+  }
 
-  setJsonStatus('badge-info', 'Validating...', 'Checking StudyConfig schema and midpoint geometry...', '');
-  modal.classList.add('open');
-  validateJsonInEditor(false);
+  if (force || document.activeElement !== ta) {
+    ta.value = JSON.stringify(state.draftConfig, null, 2) + '\n';
+    const nEl = (state.draftConfig.elements || []).length;
+    const nVars = Object.keys(state.draftConfig.design_space || {}).length;
+    setJsonStatus('badge-valid', 'SYNCED', 'JSON Valid & Live-Synced', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
+  }
+}
+
+function toggleJsonDrawer(forceState = null) {
+  const drawer = document.getElementById('json-drawer');
+  if (!drawer) return;
+  const shouldOpen = forceState !== null ? Boolean(forceState) : !drawer.classList.contains('open');
+  drawer.classList.toggle('open', shouldOpen);
+  if (shouldOpen) {
+    syncDraftToJsonDrawer(true);
+  }
+}
+
+/**
+ * RapidFOAM-style JSON -> Visual + 2D/3D Viewport real-time auto-sync.
+ */
+function applyJsonFromDrawerLive(showToast = false) {
+  const ta = document.getElementById('json-editor-textarea');
+  if (!ta) return false;
+  try {
+    const parsed = JSON.parse(ta.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Root must be a JSON object {...}');
+    }
+    if (!Array.isArray(parsed.elements) || parsed.elements.length === 0) {
+      throw new Error('"elements" must be a non-empty array');
+    }
+    for (let i = 1; i < parsed.elements.length; i++) {
+      const el = parsed.elements[i];
+      const ds = parsed.design_space || {};
+      const hasGap = el.slot_gap != null || `${el.name}.slot_gap` in ds;
+      const hasOv = el.slot_overlap != null || `${el.name}.slot_overlap` in ds;
+      if (!hasGap || !hasOv) {
+        throw new Error(`Flap "${el.name}" needs slot_gap & slot_overlap`);
+      }
+    }
+
+    state.isSyncingFromJson = true;
+    const norm = normalizeDraftConfig(parsed);
+    state.draftConfig = norm.cfg;
+    state.gurneyHeightMm = norm.gurneyHeightMm;
+    state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
+
+    if (state.wingBuilder) {
+      state.wingBuilder.renderAll();
+      state.wingBuilder.markDirty(true);
+    }
+    renderBoundsTable();
+    renderSweepParamSelect();
+    requestPreview();
+
+    const nEl = state.draftConfig.elements.length;
+    const nVars = Object.keys(state.draftConfig.design_space || {}).length;
+    setJsonStatus('badge-valid', 'SYNCED', 'JSON Valid & Live-Synced', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
+    if (showToast) toast('JSON synced to Wing Builder & Viewport', 'ok');
+    return true;
+  } catch (err) {
+    setJsonStatus('badge-invalid', 'ERROR', err.message, '');
+    if (showToast) toast(`JSON error: ${err.message}`, 'err');
+    return false;
+  } finally {
+    state.isSyncingFromJson = false;
+  }
 }
 
 async function validateJsonInEditor(formatOnSuccess = false) {
@@ -623,12 +711,12 @@ async function validateJsonInEditor(formatOnSuccess = false) {
     if (res.geometry_valid) {
       const m = res.metrics || {};
       const gapTxt = m.min_slot_gap_mm != null ? `min gap ${m.min_slot_gap_mm} mm` : 'midpoint OK';
-      setJsonStatus('badge-valid', 'VALID', `Schema & midpoint geometry valid (${gapTxt})`, counts);
+      setJsonStatus('badge-valid', 'VALID', `Schema & geometry valid (${gapTxt})`, counts);
     } else {
       const firstV = (res.violations && res.violations[0])
         ? `${res.violations[0].code}: ${res.violations[0].message}`
         : 'Midpoint geometry violates rules gate';
-      setJsonStatus('badge-warn', 'SCHEMA OK · GEOM WARN', firstV, counts);
+      setJsonStatus('badge-warn', 'GEOM WARN', firstV, counts);
     }
     return res;
   } catch (err) {
@@ -637,7 +725,7 @@ async function validateJsonInEditor(formatOnSuccess = false) {
   }
 }
 
-async function saveJsonFromEditor({ closeAfter = true } = {}) {
+async function saveJsonFromEditor({ closeAfter = false } = {}) {
   const ta = document.getElementById('json-editor-textarea');
   const rawName = document.getElementById('json-save-filename').value.trim();
   if (!rawName) {
@@ -659,7 +747,7 @@ async function saveJsonFromEditor({ closeAfter = true } = {}) {
     await reloadStudiesList(res.file);
     toast(`Saved study: studies/${res.file}`, 'ok');
     if (closeAfter) {
-      document.getElementById('json-modal').classList.remove('open');
+      toggleJsonDrawer(false);
     }
     return res;
   } catch (err) {
@@ -698,6 +786,7 @@ async function initStudio() {
   state.pareto = new ParetoExplorer(showTrialInspector);
   state.wingBuilder = new WingBuilderUI(state, {
     onChange: (immediate) => {
+      syncDraftToJsonDrawer();
       if (immediate) {
         renderBoundsTable();
         renderSweepParamSelect();
@@ -879,6 +968,7 @@ async function initStudio() {
     if (state.wingBuilder) state.wingBuilder.markDirty(true);
     renderBoundsTable();
     renderSweepParamSelect();
+    syncDraftToJsonDrawer();
     toast(`Added variable "${key}" to Design Space`, 'ok');
   });
   document.getElementById('btn-bounds-save').addEventListener('click', () => {
@@ -954,6 +1044,7 @@ async function initStudio() {
       state.wingBuilder.renderAll();
       state.wingBuilder.markDirty(true);
     }
+    syncDraftToJsonDrawer();
     requestPreview();
     switchTab('tab-designer');
     toast(`Loaded Trial #${state.selectedTrial.trial_id} into Wing Builder`, 'ok');
@@ -994,26 +1085,30 @@ async function initStudio() {
   document.getElementById('btn-ssh-cancel').addEventListener('click', () => sshModal.classList.remove('open'));
   document.getElementById('btn-close-log').addEventListener('click', () => document.getElementById('log-modal').classList.remove('open'));
 
-  // Study JSON Editor modal bindings
-  const jsonModal = document.getElementById('json-modal');
+  // RapidFOAM-style Realtime Slide-Over JSON Drawer bindings
+  const jsonDrawer = document.getElementById('json-drawer');
   const jsonTa = document.getElementById('json-editor-textarea');
-  document.getElementById('btn-open-json-editor').addEventListener('click', openJsonEditor);
-  document.getElementById('btn-open-json-editor-2').addEventListener('click', openJsonEditor);
-  document.getElementById('btn-close-json').addEventListener('click', () => jsonModal.classList.remove('open'));
-  document.getElementById('btn-json-cancel').addEventListener('click', () => jsonModal.classList.remove('open'));
+  document.getElementById('btn-open-json-editor').addEventListener('click', () => toggleJsonDrawer());
+  document.getElementById('btn-open-json-editor-2').addEventListener('click', () => toggleJsonDrawer());
+  document.getElementById('btn-close-json').addEventListener('click', () => toggleJsonDrawer(false));
+
+  document.getElementById('btn-json-copy').addEventListener('click', () => {
+    navigator.clipboard.writeText(jsonTa.value);
+    toast('JSON copied to clipboard', 'ok');
+  });
 
   document.getElementById('btn-json-format').addEventListener('click', () => {
     try {
       const parsed = JSON.parse(jsonTa.value);
       jsonTa.value = JSON.stringify(parsed, null, 2) + '\n';
-      setJsonStatus('badge-info', 'FORMATTED', 'JSON formatted (2-space indent). Click Validate or Save.', null);
+      applyJsonFromDrawerLive(false);
     } catch (err) {
       setJsonStatus('badge-invalid', 'SYNTAX ERROR', err.message, '');
     }
   });
 
   document.getElementById('btn-json-validate').addEventListener('click', () => validateJsonInEditor(false));
-  document.getElementById('btn-json-save').addEventListener('click', () => saveJsonFromEditor({ closeAfter: true }));
+  document.getElementById('btn-json-save').addEventListener('click', () => saveJsonFromEditor({ closeAfter: false }));
 
   document.getElementById('btn-json-delete').addEventListener('click', async () => {
     if (!state.currentStudy) return;
@@ -1025,7 +1120,7 @@ async function initStudio() {
     if (!window.confirm(`Delete custom study "${fname}"?`)) return;
     try {
       await api(`/api/studies/${encodeURIComponent(fname)}`, { method: 'DELETE' });
-      jsonModal.classList.remove('open');
+      toggleJsonDrawer(false);
       await reloadStudiesList();
       toast(`Deleted study: ${fname}`, 'ok');
     } catch (err) {
@@ -1054,8 +1149,7 @@ async function initStudio() {
     reader.onload = () => {
       jsonTa.value = String(reader.result || '');
       document.getElementById('json-save-filename').value = file.name;
-      validateJsonInEditor(false);
-      toast(`Loaded ${file.name} into editor`, 'ok');
+      applyJsonFromDrawerLive(true);
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -1074,7 +1168,18 @@ async function initStudio() {
     toast(`Downloaded ${outName}`, 'ok');
   });
 
-  // Tab-key 2-space indent & Ctrl/Cmd+S save inside JSON editor
+  // Realtime auto-sync while typing (220ms debounce) + instant on blur
+  let jsonLiveTimer = null;
+  jsonTa.addEventListener('input', () => {
+    clearTimeout(jsonLiveTimer);
+    jsonLiveTimer = setTimeout(() => applyJsonFromDrawerLive(false), 220);
+  });
+  jsonTa.addEventListener('blur', () => {
+    clearTimeout(jsonLiveTimer);
+    applyJsonFromDrawerLive(false);
+  });
+
+  // Tab-key 2-space indent & Ctrl/Cmd+S save inside JSON drawer
   jsonTa.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -1082,6 +1187,8 @@ async function initStudio() {
       const end = jsonTa.selectionEnd;
       jsonTa.value = jsonTa.value.substring(0, start) + '  ' + jsonTa.value.substring(end);
       jsonTa.selectionStart = jsonTa.selectionEnd = start + 2;
+      clearTimeout(jsonLiveTimer);
+      jsonLiveTimer = setTimeout(() => applyJsonFromDrawerLive(false), 220);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       saveJsonFromEditor({ closeAfter: false });
@@ -1090,7 +1197,7 @@ async function initStudio() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      jsonModal.classList.remove('open');
+      jsonDrawer.classList.remove('open');
       sshModal.classList.remove('open');
       document.getElementById('log-modal').classList.remove('open');
     }

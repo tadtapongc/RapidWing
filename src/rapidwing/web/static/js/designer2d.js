@@ -95,6 +95,12 @@ function renderWing2DSVG(svgEl, preview) {
       yMax = Math.max(yMax, y);
     });
   });
+  (preview.keepout_boxes || []).forEach(kb => {
+    zMin = Math.min(zMin, kb.min[2]);
+    zMax = Math.max(zMax, kb.max[2]);
+    yMin = Math.min(yMin, kb.min[1]);
+    yMax = Math.max(yMax, kb.max[1]);
+  });
   if (preview.wing_type === 'front') yMin = Math.min(yMin, 0.0);
 
   const zSpan = Math.max(zMax - zMin, 0.2);
@@ -177,7 +183,8 @@ function renderWing2DSVG(svgEl, preview) {
     const mz = 0.5 * (el.le_zy[0] + el.te_zy[0]);
     const my = 0.5 * (el.le_zy[1] + el.te_zy[1]);
     const chordMm = (el.chord * 1000).toFixed(0);
-    parts.push(`<text x="${sx(mz).toFixed(1)}" y="${(sy(my)-12).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">${el.name} · ${chordMm}mm · ${el.aoa_deg.toFixed(1)}°</text>`);
+    const labelY = Math.min(sy(el.le_zy[1]), sy(el.te_zy[1]), sy(my)) - 14;
+    parts.push(`<text x="${sx(mz).toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">${el.name} · ${chordMm}mm · ${el.aoa_deg.toFixed(1)}°</text>`);
 
     if (el.slot_arrow) {
       const a = el.slot_arrow.from_zy, b = el.slot_arrow.to_zy;
@@ -186,7 +193,8 @@ function renderWing2DSVG(svgEl, preview) {
       parts.push(`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.5" fill="#fde047"/>`);
       parts.push(`<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="2.5" fill="#fde047"/>`);
       const ovTxt = el.slot_overlap_mm != null ? ` / ov ${el.slot_overlap_mm.toFixed(1)}` : '';
-      parts.push(`<text x="${((ax+bx)/2 + 8).toFixed(1)}" y="${((ay+by)/2 + 3).toFixed(1)}" fill="#fde047" font-family="JetBrains Mono, monospace" font-size="9.5">gap ${el.slot_arrow.gap_mm.toFixed(1)}${ovTxt}mm</text>`);
+      const gapTextY = Math.max(ay, by) + 15;
+      parts.push(`<text x="${((ax+bx)/2 + 4).toFixed(1)}" y="${gapTextY.toFixed(1)}" fill="#fde047" font-family="JetBrains Mono, monospace" font-size="9.5">gap ${el.slot_arrow.gap_mm.toFixed(1)}${ovTxt}mm</text>`);
     }
 
     if (el.overlap_seg && Math.abs(el.overlap_seg.overlap_mm) >= 0.5) {

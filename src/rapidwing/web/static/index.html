@@ -69,12 +69,12 @@
       <div class="split-layout">
         <!-- Left: 2D SVG + 3D Three.js Viewport -->
         <div class="panel" id="designer-viewport-panel">
-          <div class="panel-header">
-            <div class="toolbar-row">
-              <h3>Geometry &amp; FSAE Rules Envelope</h3>
+          <div class="panel-header" style="flex-wrap:nowrap;">
+            <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0;">
+              <h3>Viewport</h3>
               <div class="seg-group">
-                <button class="seg-btn active" id="btn-view-2d">2D Section</button>
-                <button class="seg-btn" id="btn-view-3d">3D STL</button>
+                <button class="seg-btn active" id="btn-view-2d">2D</button>
+                <button class="seg-btn" id="btn-view-3d">3D</button>
               </div>
               <div class="seg-group" id="attitude-group">
                 <button class="seg-btn active" data-attitude="nominal">Nominal</button>
@@ -82,9 +82,9 @@
                 <button class="seg-btn" data-attitude="braking_dive" title="-10 mm ride height and +1° nose-down braking pitch">Braking Dive</button>
               </div>
             </div>
-            <div class="toolbar-row">
-              <select id="designer-station-select" style="display:none;"></select>
-              <button class="btn btn-ghost btn-xs" id="btn-reset-view" title="Reset 2D pan/zoom or 3D camera">Reset View</button>
+            <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
+              <select id="designer-station-select" style="display:none; padding:3px 6px; font-size:11px; max-width:130px;"></select>
+              <button class="btn btn-ghost btn-xs" id="btn-reset-view" title="Reset 2D pan/zoom or 3D camera">Reset</button>
               <button class="btn btn-secondary btn-xs" id="btn-toggle-expand" title="Maximize viewport">Expand</button>
             </div>
           </div>
@@ -152,15 +152,15 @@
 
         <!-- Right: Standard Visual Wing Builder -->
         <div class="panel">
-          <div class="panel-header">
-            <div class="toolbar-row">
+          <div class="panel-header" style="flex-wrap:nowrap;">
+            <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0;">
               <h3>Wing Builder</h3>
               <span class="unsaved-pill" id="unsaved-pill" title="You have unsaved edits to this wing">Unsaved</span>
             </div>
-            <div class="toolbar-row">
-              <select id="study-preset-select" style="max-width:170px;"></select>
+            <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
+              <select id="study-preset-select" style="max-width:148px; padding:4px 6px; font-size:11px;"></select>
               <button class="btn btn-primary btn-xs" id="btn-quick-save-study" title="Save current wing configuration to active study file">Save</button>
-              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor" title="Inspect or edit raw Study JSON">JSON</button>
+              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor" title="Toggle Realtime Study JSON Drawer">JSON</button>
             </div>
           </div>
 
@@ -472,7 +472,7 @@
                 <select id="bounds-add-var-select" style="flex:1; max-width:240px;"></select>
                 <button class="btn btn-xs" id="btn-bounds-add-var">+ Add Variable</button>
               </div>
-              <button class="btn btn-xs" id="btn-bounds-save" title="Save updated bounds into active study JSON">Save Bounds</button>
+              <button class="btn btn-primary btn-xs" id="btn-bounds-save" title="Save updated bounds, CFD & optimization settings into active study JSON">Save Study</button>
             </div>
             <table class="data-table">
               <thead>
@@ -480,6 +480,66 @@
               </thead>
               <tbody id="bounds-table-body"></tbody>
             </table>
+
+            <!-- Collapsible CFD, Wind Tunnel & Optimization Quality Settings -->
+            <details class="accordion" style="margin-top:12px;">
+              <summary>CFD, Wind Tunnel &amp; Optimization Settings</summary>
+              <div class="accordion-body">
+                <div class="mini-grid-3">
+                  <div class="form-field">
+                    <label>Velocity (m/s)</label>
+                    <input type="number" id="cfd-velocity" step="1" min="5" max="80">
+                  </div>
+                  <div class="form-field">
+                    <label>Ground Mode</label>
+                    <select id="cfd-ground-mode">
+                      <option value="slip">slip (Free-Air)</option>
+                      <option value="moving">moving (Ground)</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label>CPU Cores (n_procs)</label>
+                    <input type="number" id="cfd-nprocs" step="1" min="1" max="128">
+                  </div>
+                  <div class="form-field">
+                    <label>Base Cell Size (m)</label>
+                    <input type="number" id="cfd-base-cell" step="0.005" min="0.01" max="0.2">
+                  </div>
+                  <div class="form-field">
+                    <label>Max Surface Level</label>
+                    <input type="number" id="cfd-max-level" step="1" min="2" max="9">
+                  </div>
+                  <div class="form-field">
+                    <label>Verify Top-K</label>
+                    <input type="number" id="cfd-verify-topk" step="1" min="1" max="20">
+                  </div>
+                </div>
+
+                <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Wind Tunnel Domain Box (m) — updates 3D Domain view</div>
+                  <div class="mini-grid-3">
+                    <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1"></div>
+                    <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1"></div>
+                    <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2"></div>
+                    <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1"></div>
+                    <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1"></div>
+                    <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2"></div>
+                  </div>
+                </div>
+
+                <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Center of Rotation CofR (m) &amp; Optimizer Quality Gates</div>
+                  <div class="mini-grid-3">
+                    <div class="form-field"><label>CofR X (m)</label><input type="number" id="cfd-cofr-x" step="0.05"></div>
+                    <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05"></div>
+                    <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05"></div>
+                    <div class="form-field"><label>Min Downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
+                    <div class="form-field"><label>Max Drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
+                    <div class="form-field"><label>Max Std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -535,11 +595,11 @@
               <div style="margin-top:9px; display:flex; flex-direction:column; gap:5px;">
                 <label class="muted">
                   <input type="checkbox" id="opt-verify" checked>
-                  <strong>Stage 2 Verify (fast &rarr; standard)</strong> — Re-runs top-K Pareto winners on finer mesh (`reconstruct: latest`) &amp; checks Spearman &rho;.
+                  <strong>Stage 2 Verify (fast &rarr; standard)</strong> — Re-runs top-K Pareto winners on finer mesh (<span class="mono">reconstruct: latest</span>) &amp; checks Spearman &rho;.
                 </label>
                 <label class="muted">
                   <input type="checkbox" id="opt-multipoint" checked>
-                  <strong>Multi-Point (DRS / Dive)</strong> — Rear Wing DRS-open drag reduction % or Front Wing `-10 mm / +1°` braking-dive stall check.
+                  <strong>Multi-Point (DRS / Dive)</strong> — Rear Wing DRS-open drag reduction % or Front Wing <span class="mono">-10 mm / +1°</span> braking-dive stall check.
                 </label>
               </div>
               <div class="toolbar-row" style="margin-top:10px; justify-content:flex-end;">
@@ -806,47 +866,52 @@
     </div>
   </div>
 
-  <!-- Study JSON Editor Modal -->
-  <div class="modal-backdrop" id="json-modal">
-    <div class="modal-box modal-xl">
-      <div class="modal-header">
-        <div class="toolbar-row">
-          <h3 style="font-family:var(--font-brand);">Study JSON Editor</h3>
-          <span class="badge badge-info" id="json-active-file-badge">rear_wing_3elem.json</span>
-        </div>
-        <div class="toolbar-row">
-          <label class="btn btn-xs" for="json-import-file">Import .json</label>
-          <input type="file" id="json-import-file" accept=".json" style="display:none;">
-          <button class="btn btn-xs" id="btn-json-download">Download</button>
-          <button class="btn btn-xs" id="btn-json-format">Format</button>
-          <button class="btn btn-secondary btn-xs" id="btn-json-validate">Validate</button>
-          <button class="btn btn-ghost btn-xs" id="btn-close-json">&times;</button>
+  <!-- RapidFOAM-Style Realtime Slide-Over JSON Drawer -->
+  <aside class="json-drawer" id="json-drawer" aria-label="Realtime Study JSON Editor">
+    <div class="drawer-header">
+      <div class="toolbar-row" style="gap:6px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
+        <h4>Realtime JSON</h4>
+        <span class="badge badge-info" id="json-active-file-badge" style="max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">rear_wing_3elem.json</span>
+      </div>
+      <div class="drawer-actions">
+        <button class="btn btn-ghost btn-xs" id="btn-json-copy" title="Copy JSON to clipboard">Copy</button>
+        <button class="btn btn-ghost btn-xs" id="btn-json-format" title="Format JSON (2-space indent)">Format</button>
+        <label class="btn btn-ghost btn-xs" for="json-import-file" title="Import .json file">Import</label>
+        <input type="file" id="json-import-file" accept=".json" style="display:none;">
+        <button class="btn btn-ghost btn-xs" id="btn-json-download" title="Download .json">DL</button>
+        <button class="btn btn-ghost btn-xs" id="btn-close-json" title="Close drawer">&times;</button>
+      </div>
+    </div>
+
+    <div class="drawer-body">
+      <textarea id="json-editor-textarea" spellcheck="false"></textarea>
+    </div>
+
+    <div class="json-status-bar ok" id="json-status-bar">
+      <div class="toolbar-row" style="gap:6px; min-width:0; flex:1;">
+        <span class="badge badge-valid" id="json-schema-badge">SYNCED</span>
+        <span id="json-status-msg" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">JSON Valid &amp; Live-Synced</span>
+      </div>
+      <span class="muted mono" id="json-summary-counts" style="flex-shrink:0;"></span>
+    </div>
+
+    <div class="drawer-footer">
+      <div class="toolbar-row" style="justify-content:space-between;">
+        <div class="toolbar-row" style="flex:1;">
+          <label class="muted" style="font-size:11px;">File:</label>
+          <input type="text" id="json-save-filename" style="flex:1; min-width:140px; padding:4px 7px; font-size:11.5px;" placeholder="my_wing.json">
+          <button class="btn btn-danger btn-xs" id="btn-json-delete" title="Delete custom study preset">Delete</button>
         </div>
       </div>
-      <div class="modal-body">
-        <div class="json-status-bar" id="json-status-bar">
-          <div class="toolbar-row">
-            <span class="badge badge-info" id="json-schema-badge">Ready</span>
-            <span class="muted mono" id="json-status-msg">Edit elements, airfoils, rules_box, design_space, or CFD settings directly.</span>
-          </div>
-          <span class="muted mono" id="json-summary-counts"></span>
-        </div>
-        <textarea class="json-editor" id="json-editor-textarea" spellcheck="false"></textarea>
-        <div class="toolbar-row" style="justify-content:space-between;">
-          <div class="toolbar-row">
-            <label class="muted">Save as filename:</label>
-            <input type="text" id="json-save-filename" style="width:230px;" placeholder="my_rear_wing.json">
-            <button class="btn btn-danger btn-xs" id="btn-json-delete" title="Delete custom study preset">Delete</button>
-          </div>
-          <div class="toolbar-row">
-            <button class="btn btn-xs" id="btn-json-sync-hpc" title="Upload study JSON to connected HPC cluster">Sync to HPC</button>
-            <button class="btn" id="btn-json-cancel">Close</button>
-            <button class="btn btn-primary" id="btn-json-save">Save &amp; Reload Study</button>
-          </div>
+      <div class="toolbar-row" style="justify-content:space-between;">
+        <button class="btn btn-xs" id="btn-json-sync-hpc" title="Save & upload study JSON to connected HPC cluster">Sync to HPC</button>
+        <div class="toolbar-row">
+          <button class="btn btn-secondary btn-xs" id="btn-json-validate">Validate</button>
+          <button class="btn btn-primary btn-xs" id="btn-json-save">Save Study</button>
         </div>
       </div>
     </div>
-  </div>
+  </aside>
 
   <div id="toast-container"></div>
 
