@@ -64,6 +64,9 @@ class ParetoExplorer {
       }
     }
 
+    // Update 6-card KPI highlight strip (mirrors RapidFOAM Tab 3)
+    this._updateKPIStrip(trials, feasible, bestJTrial, bestJ);
+
     // Fidelity correlation banner
     const corr = this.runData.fidelity_correlation || {};
     const corrEl = document.getElementById('fidelity-corr-text');
@@ -88,6 +91,66 @@ class ParetoExplorer {
     }
 
     this._renderTrialsTable(trials, bestJTrial ? bestJTrial.trial_id : null);
+  }
+
+  _updateKPIStrip(trials, feasible, bestJTrial, bestJ) {
+    const set = (id, html) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    };
+    const paretoCount = (this.runData.pareto_ids || []).length;
+    set('run-kpi-feas', `${feasible.length} / ${trials.length}`);
+    set('run-kpi-pareto-sub', `Pareto front: ${paretoCount}`);
+
+    if (!feasible.length) {
+      set('run-kpi-df', '-- <span class="kpi-unit">N</span>');
+      set('run-kpi-df-sub', 'Awaiting completed trials');
+      set('run-kpi-drag', '-- <span class="kpi-unit">N</span>');
+      set('run-kpi-ld', '--');
+      set('run-kpi-j', '--');
+      return;
+    }
+
+    const bestDF = feasible.reduce((a, b) => (b.downforce_N > a.downforce_N ? b : a));
+    const minDr = feasible.reduce((a, b) => (b.drag_N < a.drag_N ? b : a));
+    const bestLD = feasible.reduce((a, b) => ((b.ld_ratio || 0) > (a.ld_ratio || 0) ? b : a));
+
+    set('run-kpi-df', `${bestDF.downforce_N.toFixed(1)} <span class="kpi-unit">N</span>`);
+    set('run-kpi-df-sub', `Trial #${bestDF.trial_id}${bestDF.sweep_value != null ? ` (${bestDF.sweep_value})` : ''}`);
+    set('run-kpi-drag', `${minDr.drag_N.toFixed(1)} <span class="kpi-unit">N</span>`);
+    set('run-kpi-drag-sub', `Trial #${minDr.trial_id} (lowest drag)`);
+    set('run-kpi-ld', `${(bestLD.ld_ratio || 0).toFixed(2)}`);
+    set('run-kpi-ld-sub', `Trial #${bestLD.trial_id} (DF ${bestLD.downforce_N.toFixed(1)}N)`);
+    if (bestJTrial) {
+      set('run-kpi-j', `${bestJ.toFixed(1)}`);
+      set('run-kpi-j-sub', `#${bestJTrial.trial_id} at k=${this.lapK.toFixed(1)}`);
+    }
+  }
+
+  exportCSV() {
+    if (!this.runData || !this.runData.trials || !this.runData.trials.length) return null;
+    const trials = this.runData.trials;
+    const paramKeys = [...new Set(trials.flatMap(t => Object.keys(t.params || {})))].sort();
+    const headers = [
+      'trial_id', 'name', 'stage', 'state', 'feasible',
+      'downforce_N', 'drag_N', 'ld_ratio', 'lap_time_J',
+      'cm', 'cop_z', 'downforce_drift_pct', 'downforce_sem_N',
+      'cell_count', 'yplus_mean',
+      ...paramKeys.map(k => `param.${k}`),
+    ];
+    const lines = [headers.join(',')];
+    for (const t of trials) {
+      const j = (t.downforce_N != null && t.drag_N != null) ? (t.downforce_N - this.lapK * t.drag_N).toFixed(3) : '';
+      const row = [
+        t.trial_id, t.name || '', t.stage || '', t.state || '', t.feasible ? '1' : '0',
+        t.downforce_N ?? '', t.drag_N ?? '', t.ld_ratio ?? '', j,
+        t.cm ?? '', t.cop_z ?? '', t.downforce_drift_pct ?? '', t.downforce_sem_N ?? '',
+        t.cell_count ?? '', t.yplus_mean ?? '',
+        ...paramKeys.map(k => (t.params && t.params[k] != null ? t.params[k] : '')),
+      ];
+      lines.push(row.join(','));
+    }
+    return { filename: `${this.runData.name || 'rapidwing'}_results.csv`, csv: lines.join('\n') };
   }
 
   _renderParetoMain(trials, bestJTrial) {

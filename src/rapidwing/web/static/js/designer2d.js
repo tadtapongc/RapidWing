@@ -1,5 +1,5 @@
 /**
- * Interactive 2D SVG Cross-Section Renderer for RapidWing Studio.
+ * Interactive 2D SVG Cross-Section Renderer with Scroll-to-Zoom & Drag-to-Pan.
  * Displays airflow left -> right (+z on left, -z on right, +y up).
  */
 
@@ -10,7 +10,72 @@ const ELEMENT_COLORS = [
   { fill: 'rgba(251, 191, 36, 0.28)', stroke: '#fbbf24' },  // flap3 (amber)
 ];
 
-function renderWing2DSVG(svgEl, preview, opts = {}) {
+class Wing2DPanZoom {
+  constructor(svgEl) {
+    this.svg = svgEl;
+    this.vb = { x: 0, y: 0, w: 900, h: 540 };
+    this.dragging = false;
+    this.lastPt = null;
+    this._bind();
+  }
+
+  reset() {
+    this.vb = { x: 0, y: 0, w: 900, h: 540 };
+    this._apply();
+  }
+
+  _apply() {
+    this.svg.setAttribute('viewBox', `${this.vb.x.toFixed(1)} ${this.vb.y.toFixed(1)} ${this.vb.w.toFixed(1)} ${this.vb.h.toFixed(1)}`);
+  }
+
+  _bind() {
+    this.svg.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = this.svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const mx = (e.clientX - rect.left) / rect.width;
+      const my = (e.clientY - rect.top) / rect.height;
+      const factor = e.deltaY < 0 ? 0.85 : 1.18;
+      const nw = Math.max(90, Math.min(2200, this.vb.w * factor));
+      const nh = nw * (540 / 900);
+      this.vb.x += (this.vb.w - nw) * mx;
+      this.vb.y += (this.vb.h - nh) * my;
+      this.vb.w = nw;
+      this.vb.h = nh;
+      this._apply();
+    }, { passive: false });
+
+    this.svg.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      this.dragging = true;
+      this.lastPt = { x: e.clientX, y: e.clientY };
+      this.svg.classList.add('panning');
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.dragging || !this.lastPt) return;
+      const rect = this.svg.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const dx = (e.clientX - this.lastPt.x) * (this.vb.w / rect.width);
+      const dy = (e.clientY - this.lastPt.y) * (this.vb.h / rect.height);
+      this.vb.x -= dx;
+      this.vb.y -= dy;
+      this.lastPt = { x: e.clientX, y: e.clientY };
+      this._apply();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      this.lastPt = null;
+      this.svg.classList.remove('panning');
+    });
+
+    this.svg.addEventListener('dblclick', () => this.reset());
+  }
+}
+
+function renderWing2DSVG(svgEl, preview) {
   const W = 900, H = 540, pad = 54;
   if (!preview || !preview.rules_box) {
     svgEl.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#64748b" font-family="Inter, sans-serif" font-size="14">Select a wing study to preview geometry</text>`;
@@ -21,7 +86,6 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
   let zMin = rb.min[2], zMax = rb.max[2];
   let yMin = rb.min[1], yMax = rb.max[1];
 
-  // Expand bounds to include elements and keepout boxes comfortably
   (preview.elements || []).forEach(el => {
     (el.contour_zy || []).forEach(([z, y]) => {
       zMin = Math.min(zMin, z);
@@ -39,7 +103,6 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
   const viewZMin = zMin - zPad, viewZMax = zMax + zPad;
   const viewYMin = yMin - yPad, viewYMax = yMax + yPad;
 
-  // Uniform aspect-ratio-preserving scale (flow -z goes LEFT -> RIGHT so +z is on the left)
   const scale = Math.min((W - 2 * pad) / (viewZMax - viewZMin), (H - 2 * pad) / (viewYMax - viewYMin));
   const usedW = (viewZMax - viewZMin) * scale;
   const usedH = (viewYMax - viewYMin) * scale;
@@ -55,47 +118,42 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
       <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(239,68,68,0.45)" stroke-width="2"/>
     </pattern>
     <marker id="arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
     </marker>
   </defs>`);
 
-  // Subtle metric grid (every 0.10 m)
   const step = 0.10;
   for (let z = Math.floor(viewZMin / step) * step; z <= viewZMax + 1e-6; z += step) {
     const gx = sx(z);
-    if (gx >= pad * 0.5 && gx <= W - pad * 0.5) {
+    if (gx >= pad * 0.4 && gx <= W - pad * 0.4) {
       parts.push(`<line x1="${gx.toFixed(1)}" y1="${pad*0.5}" x2="${gx.toFixed(1)}" y2="${H-pad*0.5}" stroke="rgba(148,163,184,0.08)" stroke-width="1"/>`);
       parts.push(`<text x="${gx.toFixed(1)}" y="${H-14}" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${z.toFixed(2)}m</text>`);
     }
   }
   for (let y = Math.floor(viewYMin / step) * step; y <= viewYMax + 1e-6; y += step) {
     const gy = sy(y);
-    if (gy >= pad * 0.5 && gy <= H - pad * 0.5) {
+    if (gy >= pad * 0.4 && gy <= H - pad * 0.4) {
       parts.push(`<line x1="${pad*0.5}" y1="${gy.toFixed(1)}" x2="${W-pad*0.5}" y2="${gy.toFixed(1)}" stroke="rgba(148,163,184,0.08)" stroke-width="1"/>`);
       parts.push(`<text x="10" y="${(gy+3).toFixed(1)}" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${y.toFixed(2)}m</text>`);
     }
   }
 
-  // Ground plane y=0 for Front Wings
   if (preview.wing_type === 'front') {
     const gy0 = sy(0.0);
     parts.push(`<line x1="${pad*0.5}" y1="${gy0.toFixed(1)}" x2="${W-pad*0.5}" y2="${gy0.toFixed(1)}" stroke="#10b981" stroke-width="2"/>`);
     parts.push(`<text x="${W-pad}" y="${(gy0-6).toFixed(1)}" text-anchor="end" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="10">MOVING GROUND (y = 0.000 m)</text>`);
   }
 
-  // Endplate silhouette behind airfoils
   if (preview.endplate_zy && preview.endplate_zy.length >= 3) {
     const epPts = preview.endplate_zy.map(([z, y]) => `${sx(z).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
     parts.push(`<polygon points="${epPts}" fill="rgba(167, 139, 250, 0.08)" stroke="rgba(167, 139, 250, 0.45)" stroke-width="1.2"/>`);
   }
 
-  // FSAE rules_box dashed boundary
   const rx = sx(rb.max[2]), ry = sy(rb.max[1]);
   const rw = sx(rb.min[2]) - rx, rh = sy(rb.min[1]) - ry;
-  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="#f59e0b" stroke-dasharray="6,4" stroke-width="1.5"/>`);
-  parts.push(`<text x="${(rx+6).toFixed(1)}" y="${(ry-6).toFixed(1)}" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="10.5">FSAE RULES BOX (${((rb.max[2]-rb.min[2])*1000).toFixed(0)} x ${((rb.max[1]-rb.min[1])*1000).toFixed(0)} mm)</text>`);
+  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="#f59e0b" stroke-dasharray="6,4" stroke-width="1.4"/>`);
+  parts.push(`<text x="${(rx+6).toFixed(1)}" y="${(ry-6).toFixed(1)}" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="10">FSAE RULES BOX (${((rb.max[2]-rb.min[2])*1000).toFixed(0)} × ${((rb.max[1]-rb.min[1])*1000).toFixed(0)} mm)</text>`);
 
-  // Keepout boxes (tire zones)
   (preview.keepout_boxes || []).forEach((kb, idx) => {
     const kx = sx(kb.max[2]), ky = sy(kb.max[1]);
     const kw = sx(kb.min[2]) - kx, kh = sy(kb.min[1]) - ky;
@@ -103,10 +161,8 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
     parts.push(`<text x="${(kx+4).toFixed(1)}" y="${(ky+13).toFixed(1)}" fill="#fca5a5" font-family="JetBrains Mono, monospace" font-size="9.5">KEEP-OUT ${idx+1}</text>`);
   });
 
-  // Identify violating element names for red highlight
   const violatedText = (preview.violations || []).map(v => v.message).join(' ');
 
-  // Airfoil elements
   (preview.elements || []).forEach((el, idx) => {
     const col = ELEMENT_COLORS[idx % ELEMENT_COLORS.length];
     const isBad = violatedText.includes(el.name);
@@ -115,16 +171,12 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
 
     const polyPts = el.contour_zy.map(([z, y]) => `${sx(z).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
     parts.push(`<polygon points="${polyPts}" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`);
-
-    // Subtle chord line
     parts.push(`<line x1="${sx(el.le_zy[0]).toFixed(1)}" y1="${sy(el.le_zy[1]).toFixed(1)}" x2="${sx(el.te_zy[0]).toFixed(1)}" y2="${sy(el.te_zy[1]).toFixed(1)}" stroke="${stroke}" stroke-opacity="0.45" stroke-dasharray="3,3" stroke-width="1"/>`);
 
-    // Element label near mid-chord
     const mz = 0.5 * (el.le_zy[0] + el.te_zy[0]);
     const my = 0.5 * (el.le_zy[1] + el.te_zy[1]);
     parts.push(`<text x="${sx(mz).toFixed(1)}" y="${(sy(my)-12).toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">${el.name} (${el.aoa_deg.toFixed(1)}°)</text>`);
 
-    // Exact slot gap callout arrow
     if (el.slot_arrow) {
       const a = el.slot_arrow.from_zy, b = el.slot_arrow.to_zy;
       const ax = sx(a[0]), ay = sy(a[1]), bx = sx(b[0]), by = sy(b[1]);
@@ -135,9 +187,8 @@ function renderWing2DSVG(svgEl, preview, opts = {}) {
     }
   });
 
-  // Freestream flow arrow indicator (left -> right)
-  parts.push(`<line x1="65" y1="42" x2="145" y2="42" stroke="#60a5fa" stroke-width="2" marker-end="url(#arrow-flow)"/>`);
-  parts.push(`<text x="153" y="46" fill="#60a5fa" font-family="JetBrains Mono, monospace" font-size="11">U∞ (-z)</text>`);
+  parts.push(`<line x1="65" y1="54" x2="145" y2="54" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-flow)"/>`);
+  parts.push(`<text x="153" y="58" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="11">U∞ (-z)</text>`);
 
   svgEl.innerHTML = parts.join('\n');
 }

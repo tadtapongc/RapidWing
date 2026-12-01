@@ -4,25 +4,28 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RapidWing Studio | Rapidamente Formula Student</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 
-  <!-- Three.js for 3D STL Preview -->
+  <!-- Three.js for 3D STL Visualization -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
 
-  <!-- Chart.js for Pareto & Sweep Exploration -->
+  <!-- Chart.js for Pareto & Sweep Telemetry -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
-<body>
-  <!-- Top Navbar -->
+<body class="dark-theme">
+  <!-- Top Navigation Bar (mirrors RapidFOAM Studio) -->
   <header class="navbar">
     <div class="nav-brand">
-      <div class="brand-badge">RW</div>
-      <div>
+      <div class="brand-mark" aria-hidden="true">
+        <img class="brand-logo" src="img/rapidamente-logo.svg" alt="Rapidamente Formula Student">
+      </div>
+      <div class="brand-info">
         <span class="brand-name">RapidWing</span>
         <span class="brand-divider">/</span>
         <span class="brand-sub">Rapidamente FSAE</span>
@@ -30,10 +33,22 @@
     </div>
 
     <nav class="nav-tabs" role="tablist">
-      <button class="nav-tab active" data-tab="tab-designer">Wing Designer</button>
-      <button class="nav-tab" data-tab="tab-launcher">Study &amp; Launcher</button>
-      <button class="nav-tab" data-tab="tab-pareto">Pareto &amp; Sweeps</button>
-      <button class="nav-tab" data-tab="tab-compare">Compare &amp; Export</button>
+      <button class="nav-tab active" data-tab="tab-designer" role="tab">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        <span>Wing Designer</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-launcher" role="tab">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+        <span>Study &amp; Launcher</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-pareto" role="tab">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>Pareto &amp; Sweeps</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-compare" role="tab">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span>Compare &amp; Export</span>
+      </button>
     </nav>
 
     <div class="nav-actions">
@@ -41,7 +56,10 @@
         <span class="status-dot disconnected" id="cluster-dot"></span>
         <span id="cluster-label">Disconnected</span>
       </div>
-      <button class="btn btn-xs" id="btn-open-ssh">Cluster SSH</button>
+      <button class="btn btn-secondary btn-sm" id="btn-open-ssh">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Cluster SSH</span>
+      </button>
     </div>
   </header>
 
@@ -50,7 +68,7 @@
     <section class="tab-pane active" id="tab-designer">
       <div class="split-layout">
         <!-- Left: 2D SVG + 3D Three.js Viewport -->
-        <div class="panel">
+        <div class="panel" id="designer-viewport-panel">
           <div class="panel-header">
             <div class="toolbar-row">
               <h3>Geometry &amp; FSAE Rules Envelope</h3>
@@ -60,26 +78,66 @@
               </div>
               <div class="seg-group" id="attitude-group">
                 <button class="seg-btn active" data-attitude="nominal">Nominal</button>
-                <button class="seg-btn" data-attitude="drs_open">DRS Open</button>
-                <button class="seg-btn" data-attitude="braking_dive">Braking Dive</button>
+                <button class="seg-btn" data-attitude="drs_open" title="Pivot upper flap open to 6° low-drag attitude">DRS Open</button>
+                <button class="seg-btn" data-attitude="braking_dive" title="-10 mm ride height and +1° nose-down braking pitch">Braking Dive</button>
               </div>
             </div>
             <div class="toolbar-row">
               <select id="designer-station-select" style="display:none;"></select>
-              <button class="btn btn-xs" id="btn-refresh-3d" style="display:none;">Refresh 3D</button>
-              <button class="btn btn-xs" id="btn-cam-iso" style="display:none;">Iso</button>
-              <button class="btn btn-xs" id="btn-cam-side" style="display:none;">Side</button>
-              <button class="btn btn-xs" id="btn-cam-top" style="display:none;">Top</button>
+              <button class="btn btn-ghost btn-xs" id="btn-reset-view" title="Reset 2D pan/zoom or 3D camera">Reset View</button>
+              <button class="btn btn-secondary btn-xs" id="btn-toggle-expand" title="Maximize viewport">Expand</button>
             </div>
           </div>
 
           <div class="viewport-stage">
+            <!-- Glassmorphic Floating Overlay Controls -->
+            <div class="viewer-overlay-tools">
+              <!-- 2D Zoom/Pan Hint -->
+              <div class="glass-pill" id="tools-2d-left">
+                <span class="muted" style="font-size:10.5px; padding:0 5px;">Scroll to Zoom · Drag to Pan · Double-Click Reset</span>
+              </div>
+
+              <!-- 3D Visibility Checkboxes (matching RapidFOAM viewer) -->
+              <div class="glass-pill" id="tools-3d-left" style="display:none;">
+                <label><input type="checkbox" id="chk-3d-axes" checked> Axes</label>
+                <label><input type="checkbox" id="chk-3d-rules" checked> Rules Box</label>
+                <label><input type="checkbox" id="chk-3d-domain"> Domain</label>
+                <label><input type="checkbox" id="chk-3d-ground" checked> Ground</label>
+                <label><input type="checkbox" id="chk-3d-flow" checked> Flow</label>
+              </div>
+
+              <!-- 3D Framing & Camera Angles -->
+              <div class="glass-pill" id="tools-3d-right" style="display:none;">
+                <button class="btn-vtool active" id="btn-fit-model">Model</button>
+                <button class="btn-vtool" id="btn-fit-domain">Domain</button>
+                <div class="view-tool-divider"></div>
+                <button class="btn-vtool" data-cam="iso">Iso</button>
+                <button class="btn-vtool" data-cam="top">Top</button>
+                <button class="btn-vtool" data-cam="side">Side</button>
+                <button class="btn-vtool" data-cam="front">Front</button>
+              </div>
+            </div>
+
             <svg id="svg-2d-canvas" viewBox="0 0 900 540" preserveAspectRatio="xMidYMid meet"></svg>
             <div id="viewer-3d-canvas"></div>
-            <div class="viewport-overlay" id="designer-2d-legend">
+
+            <!-- 3D Axes Legend (above corner gizmo) -->
+            <div class="viewer-axes-legend" id="viewer-axes-legend">
+              <span class="axis-item axis-x"><span class="axis-dot"></span>+X</span>
+              <span class="axis-item axis-y"><span class="axis-dot"></span>+Y</span>
+              <span class="axis-item axis-z"><span class="axis-dot"></span>+Z</span>
+            </div>
+
+            <!-- Bottom Timing & Hash Pill -->
+            <div class="viewer-bottom-info">
               <span class="badge badge-info" id="designer-timing-badge">-- ms</span>
               <span class="badge badge-info" id="designer-hash-badge">#--------</span>
             </div>
+          </div>
+
+          <!-- Interactive STL Part Chip Manager (matches RapidFOAM) -->
+          <div class="stl-manager" id="part-chips-bar" style="display:none;">
+            <div class="stl-chip-list" id="part-chip-list"></div>
           </div>
 
           <!-- Instant Rules Gate Bar -->
@@ -92,7 +150,7 @@
           </div>
         </div>
 
-        <!-- Right: Sliders, Airfoils & Quick Actions -->
+        <!-- Right: Sliders, Airfoils & Export -->
         <div class="panel">
           <div class="panel-header">
             <h3>Parameters &amp; Export</h3>
@@ -100,7 +158,7 @@
           </div>
           <div class="panel-body">
             <div class="toolbar-row" style="margin-bottom:8px; justify-content:space-between;">
-              <span class="muted">Drag sliders for instant 2D &amp; rules check</span>
+              <span class="muted">Drag sliders or type exact values</span>
               <button class="btn btn-xs" id="btn-reset-params">Reset Midpoint</button>
             </div>
 
@@ -116,7 +174,7 @@
               <div class="accordion-body">
                 <div class="form-grid">
                   <div class="form-field">
-                    <label>Output Folder Name (under runs/)</label>
+                    <label>Output Folder (under runs/)</label>
                     <input type="text" id="export-case-name" value="studio_design">
                   </div>
                   <div class="form-field">
@@ -132,14 +190,14 @@
               </div>
             </details>
 
-            <div class="card" style="margin-top:12px;">
+            <div class="card" style="margin-top:10px;">
               <h4>Quick Actions</h4>
               <div class="toolbar-row">
                 <button class="btn btn-primary" id="btn-download-zip">Download CAD .zip</button>
                 <button class="btn" id="btn-add-designer-compare">+ Add to Compare</button>
                 <button class="btn btn-success" id="btn-send-to-launcher">Send to Launcher &rarr;</button>
               </div>
-              <p class="muted" style="margin-top:7px;" id="step-capability-note">
+              <p class="field-hint" style="margin-top:7px;" id="step-capability-note">
                 Includes watertight STLs + design.json (and SolidWorks .step when build123d is installed).
               </p>
             </div>
@@ -161,11 +219,7 @@
             <div id="feasibility-result-bar" style="display:none; margin-bottom:10px;" class="card"></div>
             <table class="data-table">
               <thead>
-                <tr>
-                  <th>Variable</th>
-                  <th>Min</th>
-                  <th>Max</th>
-                </tr>
+                <tr><th>Variable</th><th>Min</th><th>Max</th></tr>
               </thead>
               <tbody id="bounds-table-body"></tbody>
             </table>
@@ -179,7 +233,6 @@
             <span class="badge badge-info">Default: Detached Overnight on HPC</span>
           </div>
           <div class="panel-body">
-            <!-- Multi-Objective Optimization Card -->
             <div class="card">
               <h4>
                 <span>Multi-Objective Optimization (Stage 1 &rarr; Stage 2)</span>
@@ -214,22 +267,29 @@
                 <div class="form-field">
                   <label>Sobol Warmup Trials</label>
                   <input type="number" id="opt-warmup" value="16" min="4" max="64">
+                  <span class="field-hint">Space-filling initial CFD points before BO (~1.5–2x variables; powers of 2 like 8 or 16).</span>
                 </div>
                 <div class="form-field">
                   <label>Total Stage 1 CFD Trials</label>
                   <input type="number" id="opt-n-trials" value="48" min="6" max="200">
+                  <span class="field-hint">Includes Sobol warmup + active optimization trials at explore fidelity.</span>
                 </div>
               </div>
-              <div class="toolbar-row" style="margin-top:9px; justify-content:space-between;">
-                <div class="toolbar-row">
-                  <label class="muted"><input type="checkbox" id="opt-verify" checked> Stage 2 Verify (fast &rarr; standard)</label>
-                  <label class="muted"><input type="checkbox" id="opt-multipoint" checked> Multi-Point (DRS / Dive)</label>
-                </div>
+              <div style="margin-top:9px; display:flex; flex-direction:column; gap:5px;">
+                <label class="muted">
+                  <input type="checkbox" id="opt-verify" checked>
+                  <strong>Stage 2 Verify (fast &rarr; standard)</strong> — Re-runs top-K Pareto winners on finer mesh (`reconstruct: latest`) &amp; checks Spearman &rho;.
+                </label>
+                <label class="muted">
+                  <input type="checkbox" id="opt-multipoint" checked>
+                  <strong>Multi-Point (DRS / Dive)</strong> — Rear Wing DRS-open drag reduction % or Front Wing `-10 mm / +1°` braking-dive stall check.
+                </label>
+              </div>
+              <div class="toolbar-row" style="margin-top:10px; justify-content:flex-end;">
                 <button class="btn btn-primary" id="btn-start-optimize">Start Optimization</button>
               </div>
             </div>
 
-            <!-- 1D Parameter Sweep Card -->
             <div class="card">
               <h4>1D Parameter Sweep (Fidelity &amp; Stall Check)</h4>
               <div class="form-grid">
@@ -266,7 +326,6 @@
               </div>
             </div>
 
-            <!-- Background Jobs Status -->
             <div class="card">
               <h4>
                 <span>Studio Launched Jobs</span>
@@ -281,23 +340,63 @@
 
     <!-- ==================== TAB 3: PARETO & SWEEPS EXPLORER ==================== -->
     <section class="tab-pane" id="tab-pareto">
+      <!-- Top Telemetry Bar (mirrors RapidFOAM Tab 3) -->
       <div class="panel" style="flex-shrink:0;">
         <div class="panel-header">
           <div class="toolbar-row">
             <h3>Run Explorer</h3>
-            <select id="run-selector" style="min-width:260px;"></select>
-            <button class="btn btn-xs" id="btn-refresh-runs">Refresh Runs</button>
+            <select id="run-selector" style="min-width:240px;"></select>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-runs">Refresh</button>
+            <button class="btn btn-xs" id="btn-toggle-live-sync" title="Auto-refresh run & SLURM queue every 5s">
+              <span class="live-dot" id="live-sync-dot"></span>
+              <span id="live-sync-text">Live Sync: Off</span>
+            </button>
+            <button class="btn btn-secondary btn-xs" id="btn-export-run-csv">Export CSV</button>
             <div class="seg-group">
               <button class="seg-btn active" id="btn-chart-pareto">Pareto (DF vs Drag)</button>
               <button class="seg-btn" id="btn-chart-sweep">1D Sweep Curves</button>
             </div>
           </div>
           <div class="toolbar-row">
-            <span class="muted">Lap-Time Weight <strong class="mono">k</strong>:</span>
-            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:120px;">
-            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:34px;">2.0</span>
+            <span class="muted" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance">Lap-Time <strong class="mono">k</strong>:</span>
+            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:105px;">
+            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:30px;">2.0</span>
             <span class="badge badge-valid" id="lap-winner-badge">Best J: --</span>
           </div>
+        </div>
+      </div>
+
+      <!-- 6-Card KPI Highlight Strip (mirrors RapidFOAM Tab 3 kpi-grid-6) -->
+      <div class="kpi-grid-6">
+        <div class="kpi-card">
+          <div class="kpi-title">Peak Downforce</div>
+          <div class="kpi-val" id="run-kpi-df">-- <span class="kpi-unit">N</span></div>
+          <div class="kpi-sub" id="run-kpi-df-sub">Awaiting data</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Min Drag</div>
+          <div class="kpi-val" id="run-kpi-drag">-- <span class="kpi-unit">N</span></div>
+          <div class="kpi-sub" id="run-kpi-drag-sub">Feasible range</div>
+        </div>
+        <div class="kpi-card highlight">
+          <div class="kpi-title">Peak Efficiency (L/D)</div>
+          <div class="kpi-val" id="run-kpi-ld">--</div>
+          <div class="kpi-sub" id="run-kpi-ld-sub">Lift-to-Drag Ratio</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Best Lap-Time J</div>
+          <div class="kpi-val" id="run-kpi-j">--</div>
+          <div class="kpi-sub" id="run-kpi-j-sub">DF - k·Drag</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Feasible / Pareto</div>
+          <div class="kpi-val" id="run-kpi-feas">0 / 0</div>
+          <div class="kpi-sub" id="run-kpi-pareto-sub">Pareto front: 0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">Cluster Queue</div>
+          <div class="kpi-val" id="run-kpi-slurm">0</div>
+          <div class="kpi-sub" id="run-kpi-slurm-sub">Disconnected</div>
         </div>
       </div>
 
@@ -308,10 +407,10 @@
             <div class="chart-wrap">
               <canvas id="main-pareto-chart"></canvas>
             </div>
-            <div style="margin-top:12px;">
-              <div class="toolbar-row" style="justify-content:space-between; margin-bottom:6px;">
-                <h4 id="secondary-chart-title" style="font-family:var(--font-brand); font-size:12.5px;">Per-Element Downforce Split (Stall Diagnostic)</h4>
-                <span class="muted" id="fidelity-corr-text"></span>
+            <div style="margin-top:10px;">
+              <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
+                <h4 id="secondary-chart-title" style="font-family:var(--font-brand); font-size:12px;">Per-Element Downforce Split (Stall Diagnostic)</h4>
+                <span class="muted mono" id="fidelity-corr-text"></span>
               </div>
               <div class="chart-wrap-sm">
                 <canvas id="secondary-chart"></canvas>
@@ -320,7 +419,7 @@
           </div>
         </div>
 
-        <!-- Right: Trial Inspector Drawer -->
+        <!-- Right: Trial Inspector Drawer + Trials Table -->
         <div class="panel">
           <div class="panel-header">
             <h3 id="inspector-title">Trial Inspector</h3>
@@ -330,8 +429,8 @@
             </div>
           </div>
           <div class="panel-body" id="trial-inspector-body">
-            <p class="muted">Select a run above and click any point on the chart or table row to inspect aerodynamics, per-element loads, CoP, and mesh quality.</p>
-            <div style="margin-top:12px; max-height:360px; overflow-y:auto;">
+            <p class="muted">Click any point on the chart or row below to inspect aerodynamics, per-element loads, CoP, and mesh quality.</p>
+            <div style="margin-top:10px; max-height:310px; overflow-y:auto;">
               <table class="data-table">
                 <thead>
                   <tr><th>ID</th><th>State</th><th>DF(N)</th><th>Drag</th><th>L/D</th><th>Drift%</th></tr>
@@ -345,11 +444,11 @@
 
       <!-- Live SLURM Queue Strip -->
       <div class="slurm-strip">
-        <div class="toolbar-row" style="justify-content:space-between; margin-bottom:6px;">
-          <strong style="font-family:var(--font-brand); font-size:12px;">Live HPC SLURM Queue</strong>
+        <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
+          <strong style="font-family:var(--font-brand); font-size:11.5px; text-transform:uppercase; letter-spacing:0.04em;">Live HPC SLURM Queue</strong>
           <div class="toolbar-row">
             <span class="muted" id="slurm-queue-summary">Connect Cluster SSH to monitor live SLURM jobs</span>
-            <button class="btn btn-xs" id="btn-refresh-slurm">Refresh Queue</button>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-slurm">Refresh Queue</button>
           </div>
         </div>
         <div id="slurm-queue-table-wrap"></div>
@@ -398,7 +497,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <h3 style="font-family:var(--font-brand);">Cluster SSH Connection</h3>
-        <button class="btn btn-xs" id="btn-close-ssh">&times;</button>
+        <button class="btn btn-ghost btn-xs" id="btn-close-ssh">&times;</button>
       </div>
       <div class="modal-body">
         <div class="form-grid">
@@ -415,7 +514,7 @@
             <input type="text" id="ssh-user" placeholder="tadtapongc">
           </div>
           <div class="form-field">
-            <label>Password (or leave blank for SSH key)</label>
+            <label>Password (or blank for SSH key)</label>
             <input type="password" id="ssh-pass" placeholder="••••••••">
           </div>
         </div>
@@ -442,7 +541,7 @@
     <div class="modal-box modal-wide">
       <div class="modal-header">
         <h3 style="font-family:var(--font-brand);" id="log-modal-title">Remote Log</h3>
-        <button class="btn btn-xs" id="btn-close-log">&times;</button>
+        <button class="btn btn-ghost btn-xs" id="btn-close-log">&times;</button>
       </div>
       <div class="modal-body">
         <pre class="log-box" id="log-modal-content">Loading...</pre>

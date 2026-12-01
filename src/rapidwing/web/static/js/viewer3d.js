@@ -1,5 +1,7 @@
 /**
- * Three.js 3D STL Wing Viewer (matches RapidFOAM Studio palette & framing).
+ * Pro Three.js 3D Wing STL Viewer (aligned with RapidFOAM Studio's viewer.js).
+ * Includes synchronous corner orientation trihedron gizmo, visibility toggles,
+ * Model/Domain framing, 3D flow arrow, ground grid, and click-to-highlight part chips.
  */
 
 const WING_3D_COLORS = {
@@ -18,10 +20,28 @@ class Wing3DViewer {
     this.camera = null;
     this.renderer = null;
     this.controls = null;
+
     this.wingGroup = null;
+    this.partMeshes = new Map();
+    this.rulesHelper = null;
     this.domainHelper = null;
-    this.center = new THREE.Vector3(0.25, 0.85, -0.15);
-    this.radius = 0.6;
+    this.groundGrid = null;
+    this.flowArrow = null;
+    this.originAxes = null;
+
+    // Corner orientation gizmo
+    this.gizmoScene = null;
+    this.gizmoCamera = null;
+
+    this.showAxes = true;
+    this.showRules = true;
+    this.showDomain = false;
+    this.showGround = true;
+    this.showFlow = true;
+    this.focusTarget = 'model'; // 'model' | 'domain'
+
+    this.modelBox = null;
+    this.domainBox = null;
   }
 
   init() {
@@ -30,31 +50,56 @@ class Wing3DViewer {
     const h = this.container.clientHeight || 440;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x090b10);
+    this.scene.background = new THREE.Color(0x08090d);
 
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.01, 100);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.01, 500);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.autoClear = false;
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
     this.controls = new THREE.OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.06;
 
-    // Studio three-point lighting
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-    const dir1 = new THREE.DirectionalLight(0xffffff, 0.85);
-    dir1.position.set(3, 5, 4);
+    // Studio aero lighting (mirrors RapidFOAM viewer.js)
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 0.75));
+    const dir1 = new THREE.DirectionalLight(0x00d2ff, 0.65);
+    dir1.position.set(15, 22, 18);
     this.scene.add(dir1);
-    const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.45);
-    dir2.position.set(-4, -2, -3);
+    const dir2 = new THREE.DirectionalLight(0xffffff, 0.55);
+    dir2.position.set(-15, 12, -18);
     this.scene.add(dir2);
 
-    this.scene.add(new THREE.AxesHelper(0.35));
     this.wingGroup = new THREE.Group();
     this.scene.add(this.wingGroup);
+
+    this.originAxes = new THREE.AxesHelper(0.35);
+    this.originAxes.visible = this.showAxes;
+    this.scene.add(this.originAxes);
+
+    this.groundGrid = new THREE.GridHelper(6, 24, 0x00d2ff, 0x1e293b);
+    this.groundGrid.visible = this.showGround;
+    this.scene.add(this.groundGrid);
+
+    this.flowArrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(0.25, 0.85, 0.85),
+      0.55,
+      0x00e5ff,
+      0.14,
+      0.08
+    );
+    this.flowArrow.visible = this.showFlow;
+    this.scene.add(this.flowArrow);
+
+    // Synchronous corner trihedron gizmo
+    this.gizmoScene = new THREE.Scene();
+    this.gizmoCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 10);
+    this.gizmoScene.add(new THREE.AxesHelper(1.2));
 
     const onResize = () => {
       if (!this.container || this.container.style.display === 'none') return;
@@ -67,13 +112,36 @@ class Wing3DViewer {
       }
     };
     window.addEventListener('resize', onResize);
+    if (window.ResizeObserver) {
+      new ResizeObserver(onResize).observe(this.container);
+    }
     this._onResize = onResize;
 
     const animate = () => {
       requestAnimationFrame(animate);
-      if (this.container.style.display !== 'none') {
-        this.controls.update();
-        this.renderer.render(this.scene, this.camera);
+      if (this.container.style.display === 'none') return;
+      this.controls.update();
+
+      const width = this.container.clientWidth;
+      const height = this.container.clientHeight;
+      this.renderer.setViewport(0, 0, width, height);
+      this.renderer.setScissorTest(false);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+
+      // Render corner orientation gizmo (84x84 bottom-right)
+      if (this.showAxes && width > 120 && height > 120) {
+        const gSize = 84;
+        this.gizmoCamera.position.copy(this.camera.position).sub(this.controls.target).normalize().multiplyScalar(3.4);
+        this.gizmoCamera.up.copy(this.camera.up);
+        this.gizmoCamera.lookAt(0, 0, 0);
+
+        this.renderer.clearDepth();
+        this.renderer.setScissorTest(true);
+        this.renderer.setScissor(width - gSize - 8, 8, gSize, gSize);
+        this.renderer.setViewport(width - gSize - 8, 8, gSize, gSize);
+        this.renderer.render(this.gizmoScene, this.gizmoCamera);
+        this.renderer.setScissorTest(false);
       }
     };
     animate();
@@ -84,25 +152,64 @@ class Wing3DViewer {
     if (this._onResize) this._onResize();
   }
 
+  setOption(key, visible) {
+    if (key === 'axes') {
+      this.showAxes = visible;
+      if (this.originAxes) this.originAxes.visible = visible;
+    } else if (key === 'rules') {
+      this.showRules = visible;
+      if (this.rulesHelper) this.rulesHelper.visible = visible;
+    } else if (key === 'domain') {
+      this.showDomain = visible;
+      if (this.domainHelper) this.domainHelper.visible = visible;
+    } else if (key === 'ground') {
+      this.showGround = visible;
+      if (this.groundGrid) this.groundGrid.visible = visible;
+    } else if (key === 'flow') {
+      this.showFlow = visible;
+      if (this.flowArrow) this.flowArrow.visible = visible;
+    }
+  }
+
+  togglePartVisibility(name) {
+    const mesh = this.partMeshes.get(name);
+    if (!mesh) return true;
+    mesh.visible = !mesh.visible;
+    return mesh.visible;
+  }
+
+  highlightPart(name) {
+    const mesh = this.partMeshes.get(name);
+    if (!mesh) return;
+    const orig = mesh.userData.originalColor;
+    mesh.material.color.setHex(0xffffff);
+    mesh.material.emissive.setHex(0x38bdf8);
+    mesh.material.emissiveIntensity = 0.6;
+    setTimeout(() => {
+      if (!mesh.material) return;
+      mesh.material.color.setHex(orig);
+      mesh.material.emissive.setHex(0x000000);
+      mesh.material.emissiveIntensity = 0;
+    }, 450);
+  }
+
   loadSTLBundle(bundle) {
     this.init();
     if (!this.initialized) return;
 
-    // Clear previous meshes
     while (this.wingGroup.children.length > 0) {
       const ch = this.wingGroup.children[0];
       if (ch.geometry) ch.geometry.dispose();
       if (ch.material) ch.material.dispose();
       this.wingGroup.remove(ch);
     }
-    if (this.domainHelper) {
-      this.scene.remove(this.domainHelper);
-      this.domainHelper = null;
-    }
+    this.partMeshes.clear();
+
+    if (this.rulesHelper) { this.scene.remove(this.rulesHelper); this.rulesHelper = null; }
+    if (this.domainHelper) { this.scene.remove(this.domainHelper); this.domainHelper = null; }
 
     const loader = new THREE.STLLoader();
     const bbox = new THREE.Box3();
-    let idx = 0;
 
     for (const [name, pdata] of Object.entries(bundle.parts || {})) {
       const geom = loader.parse(pdata.stl);
@@ -111,45 +218,83 @@ class Wing3DViewer {
       const mat = new THREE.MeshStandardMaterial({
         color,
         roughness: 0.35,
-        metalness: 0.18,
+        metalness: 0.32,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(geom, mat);
+      mesh.userData = { name, originalColor: color };
       this.wingGroup.add(mesh);
+      this.partMeshes.set(name, mesh);
       bbox.expandByObject(mesh);
-      idx++;
     }
+
+    this.modelBox = bbox.isEmpty() ? null : bbox;
 
     if (bundle.rules_box) {
       const rb = bundle.rules_box;
-      const box3 = new THREE.Box3(
+      const b3 = new THREE.Box3(
         new THREE.Vector3(rb.min[0], rb.min[1], rb.min[2]),
         new THREE.Vector3(rb.max[0], rb.max[1], rb.max[2])
       );
-      this.domainHelper = new THREE.Box3Helper(box3, 0xf59e0b);
+      this.rulesHelper = new THREE.Box3Helper(b3, 0xf59e0b);
+      this.rulesHelper.visible = this.showRules;
+      this.scene.add(this.rulesHelper);
+    }
+
+    if (bundle.domain_box) {
+      const db = bundle.domain_box;
+      this.domainBox = new THREE.Box3(
+        new THREE.Vector3(db.min[0], db.min[1], db.min[2]),
+        new THREE.Vector3(db.max[0], db.max[1], db.max[2])
+      );
+      this.domainHelper = new THREE.Box3Helper(this.domainBox, 0x3b82f6);
+      this.domainHelper.visible = this.showDomain;
       this.scene.add(this.domainHelper);
     }
 
-    if (!bbox.isEmpty()) {
-      const sphere = new THREE.Sphere();
-      bbox.getBoundingSphere(sphere);
-      this.center.copy(sphere.center);
-      this.radius = Math.max(sphere.radius, 0.2);
+    if (this.modelBox) {
+      const c = new THREE.Vector3();
+      this.modelBox.getCenter(c);
+      if (this.groundGrid) {
+        const gy = bundle.ground_mode === 'moving' ? 0.0 : this.modelBox.min.y - 0.15;
+        this.groundGrid.position.set(c.x, gy, c.z);
+      }
+      if (this.flowArrow) {
+        this.flowArrow.position.set(c.x, c.y, this.modelBox.max.z + 0.55);
+      }
     }
-    this.setCamera('iso');
+
+    this.fitView(this.focusTarget);
+  }
+
+  fitView(target = 'model') {
+    this.focusTarget = target;
+    const box = (target === 'domain' && this.domainBox) ? this.domainBox : this.modelBox;
+    if (!box || !this.initialized) return;
+    const c = new THREE.Vector3();
+    const s = new THREE.Vector3();
+    box.getCenter(c);
+    box.getSize(s);
+    const d = Math.max(s.x, s.y, s.z, 0.3) * 1.95;
+    this.camera.position.set(c.x + d * 0.9, c.y + d * 0.55, c.z + d * 0.9);
+    this.controls.target.copy(c);
+    this.controls.update();
   }
 
   setCamera(angle) {
-    if (!this.initialized) return;
-    const d = this.radius * 2.5;
-    const c = this.center;
-    if (angle === 'side') {
-      this.camera.position.set(c.x + d * 1.4, c.y, c.z);
-    } else if (angle === 'top') {
-      this.camera.position.set(c.x, c.y + d * 1.5, c.z + 0.01);
-    } else {
-      this.camera.position.set(c.x + d, c.y + d * 0.65, c.z + d * 0.9);
-    }
+    const box = (this.focusTarget === 'domain' && this.domainBox) ? this.domainBox : this.modelBox;
+    if (!box || !this.initialized) return;
+    const c = new THREE.Vector3();
+    const s = new THREE.Vector3();
+    box.getCenter(c);
+    box.getSize(s);
+    const d = Math.max(s.x, s.y, s.z, 0.3) * 2.0;
+
+    if (angle === 'side') this.camera.position.set(c.x + d * 1.3, c.y, c.z);
+    else if (angle === 'top') this.camera.position.set(c.x, c.y + d * 1.4, c.z + 0.01);
+    else if (angle === 'front') this.camera.position.set(c.x, c.y + d * 0.15, c.z + d * 1.4);
+    else this.camera.position.set(c.x + d * 0.9, c.y + d * 0.55, c.z + d * 0.9);
+
     this.controls.target.copy(c);
     this.controls.update();
   }

@@ -16,8 +16,10 @@ const state = {
   runs: [],
   selectedTrial: null,
   compareList: [],
+  panZoom2d: null,
   viewer3d: null,
   pareto: null,
+  liveSyncTimer: null,
 };
 
 function toast(msg, kind = 'info') {
@@ -101,22 +103,39 @@ function renderSliders() {
 
   for (const [key, [lo, hi]] of Object.entries(ds)) {
     const val = state.params[key] ?? 0.5 * (lo + hi);
-    const step = (hi - lo) <= 0.1 ? 0.0005 : ((hi - lo) <= 2 ? 0.01 : 0.5);
+    const isMetersSmall = (hi - lo) <= 0.1;
+    const step = isMetersSmall ? 0.0005 : ((hi - lo) <= 2 ? 0.01 : 0.5);
+    const displayVal = isMetersSmall ? (val * 1000).toFixed(1) : val.toFixed(1);
+    const unitTitle = isMetersSmall ? 'mm (stored in m)' : (key.includes('deg') ? 'deg' : '');
+
     const row = document.createElement('div');
     row.className = 'slider-row';
     row.innerHTML = `
-      <span class="slider-label" title="${key}">${key}</span>
+      <span class="slider-label" title="${key} (${unitTitle})">${key}</span>
       <input type="range" min="${lo}" max="${hi}" step="${step}" value="${val}">
-      <span class="slider-val">${step < 0.01 ? (val * 1000).toFixed(1) + 'mm' : val.toFixed(1)}</span>
+      <input type="number" class="slider-num" step="${isMetersSmall ? 0.5 : step}" value="${displayVal}" title="${unitTitle}">
     `;
-    const slider = row.querySelector('input');
-    const valEl = row.querySelector('.slider-val');
+    const slider = row.querySelector('input[type="range"]');
+    const numInput = row.querySelector('input[type="number"]');
+
     slider.addEventListener('input', () => {
       const v = parseFloat(slider.value);
       state.params[key] = v;
-      valEl.textContent = step < 0.01 ? (v * 1000).toFixed(1) + 'mm' : v.toFixed(1);
+      numInput.value = isMetersSmall ? (v * 1000).toFixed(1) : v.toFixed(1);
       debouncedPreview();
     });
+
+    numInput.addEventListener('change', () => {
+      const raw = parseFloat(numInput.value);
+      if (!Number.isFinite(raw)) return;
+      const v = isMetersSmall ? raw / 1000.0 : raw;
+      const clamped = Math.max(lo, Math.min(hi, v));
+      state.params[key] = clamped;
+      slider.value = clamped;
+      numInput.value = isMetersSmall ? (clamped * 1000).toFixed(1) : clamped.toFixed(1);
+      requestPreview();
+    });
+
     container.appendChild(row);
   }
 }
@@ -209,8 +228,39 @@ async function refresh3DView() {
       }),
     });
     state.viewer3d.loadSTLBundle(bundle);
+    renderPartChips(bundle);
   } catch (err) {
     toast(`3D STL failed: ${err.message}`, 'err');
+  }
+}
+
+function renderPartChips(bundle) {
+  const bar = document.getElementById('part-chips-bar');
+  const list = document.getElementById('part-chip-list');
+  if (!bar || !list) return;
+  const parts = bundle.parts || {};
+  bar.style.display = Object.keys(parts).length ? 'block' : 'none';
+  list.innerHTML = '';
+  for (const [name, p] of Object.entries(parts)) {
+    const hex = '#' + (WING_3D_COLORS[name] || 0x60a5fa).toString(16).padStart(6, '0');
+    const chip = document.createElement('div');
+    chip.className = 'stl-chip';
+    chip.title = `Click to highlight ${name} (${p.triangles} tris, ${p.volume_cm3} cm³, open=${p.open_edges})`;
+    chip.innerHTML = `
+      <span class="stl-chip-dot" style="background:${hex};"></span>
+      <span>${name}</span>
+      <span class="muted" style="font-size:10px;">${p.triangles}t</span>
+      <button class="stl-chip-eye" title="Show/Hide">👁</button>
+    `;
+    chip.addEventListener('click', (e) => {
+      if (e.target.classList.contains('stl-chip-eye')) {
+        const vis = state.viewer3d.togglePartVisibility(name);
+        chip.classList.toggle('hidden-part', !vis);
+      } else {
+        state.viewer3d.highlightPart(name);
+      }
+    });
+    list.appendChild(chip);
   }
 }
 
@@ -392,15 +442,21 @@ function showTrialInspector(trial) {
 async function refreshSlurmQueue() {
   const sumEl = document.getElementById('slurm-queue-summary');
   const wrap = document.getElementById('slurm-queue-table-wrap');
+  const kpiSlurm = document.getElementById('run-kpi-slurm');
+  const kpiSlurmSub = document.getElementById('run-kpi-slurm-sub');
   if (!state.sshConnected) {
     sumEl.textContent = 'Connect Cluster SSH to monitor live SLURM jobs';
     wrap.innerHTML = '';
+    if (kpiSlurm) kpiSlurm.textContent = '0';
+    if (kpiSlurmSub) kpiSlurmSub.textContent = 'Disconnected';
     return;
   }
   try {
     const data = await api('/api/cluster/queue');
     const jobs = data.jobs || [];
     sumEl.textContent = `${jobs.length} active job(s) on cluster`;
+    if (kpiSlurm) kpiSlurm.textContent = String(jobs.length);
+    if (kpiSlurmSub) kpiSlurmSub.textContent = jobs.length ? 'Running / Queued' : 'Queue Idle';
     if (!jobs.length) {
       wrap.innerHTML = '<span class="muted">Queue is idle.</span>';
       return;
@@ -516,6 +572,7 @@ async function syncClusterStatus() {
 
 // ==================== INIT ====================
 async function initStudio() {
+  state.panZoom2d = new Wing2DPanZoom(document.getElementById('svg-2d-canvas'));
   state.viewer3d = new Wing3DViewer('viewer-3d-canvas');
   state.pareto = new ParetoExplorer(showTrialInspector);
 
@@ -531,9 +588,11 @@ async function initStudio() {
     document.getElementById('btn-view-3d').classList.remove('active');
     document.getElementById('svg-2d-canvas').style.display = 'block';
     document.getElementById('viewer-3d-canvas').style.display = 'none';
-    ['btn-refresh-3d', 'btn-cam-iso', 'btn-cam-side', 'btn-cam-top'].forEach(id => {
-      document.getElementById(id).style.display = 'none';
-    });
+    document.getElementById('tools-2d-left').style.display = 'inline-flex';
+    document.getElementById('tools-3d-left').style.display = 'none';
+    document.getElementById('tools-3d-right').style.display = 'none';
+    document.getElementById('viewer-axes-legend').style.display = 'none';
+    document.getElementById('part-chips-bar').style.display = 'none';
   });
 
   document.getElementById('btn-view-3d').addEventListener('click', () => {
@@ -542,17 +601,93 @@ async function initStudio() {
     document.getElementById('btn-view-2d').classList.remove('active');
     document.getElementById('svg-2d-canvas').style.display = 'none';
     document.getElementById('viewer-3d-canvas').style.display = 'block';
-    ['btn-refresh-3d', 'btn-cam-iso', 'btn-cam-side', 'btn-cam-top'].forEach(id => {
-      document.getElementById(id).style.display = 'inline-flex';
-    });
+    document.getElementById('tools-2d-left').style.display = 'none';
+    document.getElementById('tools-3d-left').style.display = 'inline-flex';
+    document.getElementById('tools-3d-right').style.display = 'inline-flex';
+    document.getElementById('viewer-axes-legend').style.display = 'flex';
     state.viewer3d.resize();
     refresh3DView();
   });
 
-  document.getElementById('btn-refresh-3d').addEventListener('click', refresh3DView);
-  document.getElementById('btn-cam-iso').addEventListener('click', () => state.viewer3d.setCamera('iso'));
-  document.getElementById('btn-cam-side').addEventListener('click', () => state.viewer3d.setCamera('side'));
-  document.getElementById('btn-cam-top').addEventListener('click', () => state.viewer3d.setCamera('top'));
+  // Reset View & Maximize Viewport (RapidFOAM parity)
+  document.getElementById('btn-reset-view').addEventListener('click', () => {
+    if (state.view3D) state.viewer3d.fitView(state.viewer3d.focusTarget);
+    else state.panZoom2d.reset();
+  });
+
+  document.getElementById('btn-toggle-expand').addEventListener('click', () => {
+    const panel = document.getElementById('designer-viewport-panel');
+    const isMax = panel.classList.toggle('maximized');
+    document.getElementById('btn-toggle-expand').textContent = isMax ? 'Restore' : 'Expand';
+    if (state.view3D) setTimeout(() => state.viewer3d.resize(), 40);
+  });
+
+  // 3D Glassmorphic Overlay Controls
+  const bindChk = (id, key) => {
+    document.getElementById(id).addEventListener('change', (e) => {
+      state.viewer3d.setOption(key, e.target.checked);
+      if (key === 'axes') {
+        document.getElementById('viewer-axes-legend').style.display = (state.view3D && e.target.checked) ? 'flex' : 'none';
+      }
+    });
+  };
+  bindChk('chk-3d-axes', 'axes');
+  bindChk('chk-3d-rules', 'rules');
+  bindChk('chk-3d-domain', 'domain');
+  bindChk('chk-3d-ground', 'ground');
+  bindChk('chk-3d-flow', 'flow');
+
+  document.getElementById('btn-fit-model').addEventListener('click', () => {
+    document.getElementById('btn-fit-model').classList.add('active');
+    document.getElementById('btn-fit-domain').classList.remove('active');
+    state.viewer3d.fitView('model');
+  });
+  document.getElementById('btn-fit-domain').addEventListener('click', () => {
+    document.getElementById('btn-fit-domain').classList.add('active');
+    document.getElementById('btn-fit-model').classList.remove('active');
+    document.getElementById('chk-3d-domain').checked = true;
+    state.viewer3d.setOption('domain', true);
+    state.viewer3d.fitView('domain');
+  });
+  document.querySelectorAll('#tools-3d-right [data-cam]').forEach(b => {
+    b.addEventListener('click', () => state.viewer3d.setCamera(b.dataset.cam));
+  });
+
+  // Live Sync (5s) polling toggle & CSV Export on Tab 3
+  document.getElementById('btn-toggle-live-sync').addEventListener('click', () => {
+    const dot = document.getElementById('live-sync-dot');
+    const txt = document.getElementById('live-sync-text');
+    if (state.liveSyncTimer) {
+      clearInterval(state.liveSyncTimer);
+      state.liveSyncTimer = null;
+      dot.classList.remove('active');
+      txt.textContent = 'Live Sync: Off';
+    } else {
+      dot.classList.add('active');
+      txt.textContent = 'Live Sync (5s)';
+      state.liveSyncTimer = setInterval(() => {
+        if (document.getElementById('tab-pareto').classList.contains('active')) {
+          loadSelectedRun();
+          refreshSlurmQueue();
+        }
+      }, 5000);
+      loadSelectedRun();
+      refreshSlurmQueue();
+    }
+  });
+
+  document.getElementById('btn-export-run-csv').addEventListener('click', () => {
+    const out = state.pareto.exportCSV();
+    if (!out) { toast('No run data to export', 'err'); return; }
+    const blob = new Blob([out.csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = out.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(`Exported ${out.filename}`, 'ok');
+  });
 
   document.querySelectorAll('#attitude-group .seg-btn').forEach(b => {
     b.addEventListener('click', () => {
