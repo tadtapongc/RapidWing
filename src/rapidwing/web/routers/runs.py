@@ -520,11 +520,11 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             extra_flags.append("--multipoint")
         sampler = req.sampler if req.sampler != "qlognehvi" else "optuna"
 
-        # Use Python Popen(start_new_session=True, close_fds=True) so SSH channel closes
-        # immediately after printing PID instead of hanging on inherited nohup FDs.
-        rw_bin = f"{root}/.venv/bin/rapidwing"
-        argv = [
-            rw_bin,
+        # Use a clean heredoc + Python Popen(start_new_session=True, close_fds=True) so:
+        #   1) No shell quoting pitfalls
+        #   2) Works via `python -m rapidwing.cli` even if `.venv/bin/rapidwing` is absent
+        #   3) SSH channel closes immediately after printing PID (no nohup FD hang)
+        cli_args = [
             "optimize",
             remote_study_json,
             "--out",
@@ -537,22 +537,36 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             str(int(req.n_trials)),
             *extra_flags,
         ]
-        launch_py = (
-            "import json, os, subprocess; "
-            f"logf = open({remote_log!r}, 'ab'); "
-            f"env = os.environ.copy(); env['PATH'] = {f'{root}/.venv/bin'!r} + ':' + env.get('PATH', ''); "
-            f"p = subprocess.Popen({argv!r}, cwd={root!r}, env=env, "
+        launch_cmd = (
+            f"python3 - <<'PY'\n"
+            "import os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            f"root = Path(os.path.expanduser({root!r}))\n"
+            f"log_path = Path(os.path.expanduser({remote_log!r}))\n"
+            "log_path.parent.mkdir(parents=True, exist_ok=True)\n"
+            "py = next((str(p) for p in (root / '.venv/bin/python', root / '.venv/bin/python3') if p.is_file()), sys.executable)\n"
+            "env = os.environ.copy()\n"
+            "env['PATH'] = str(root / '.venv/bin') + ':' + env.get('PATH', '')\n"
+            "extra_pp = [str(root / 'src'), str(root.parent / 'RapidFOAM' / 'src')]\n"
+            "if env.get('PYTHONPATH'): extra_pp.append(env['PYTHONPATH'])\n"
+            "env['PYTHONPATH'] = ':'.join(extra_pp)\n"
+            f"argv = [py, '-m', 'rapidwing.cli', *{cli_args!r}]\n"
+            "with open(log_path, 'ab') as logf:\n"
+            "    p = subprocess.Popen(argv, cwd=str(root), env=env, "
             "stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, "
-            "close_fds=True, start_new_session=True); "
-            "logf.close(); print(p.pid)"
+            "close_fds=True, start_new_session=True)\n"
+            "print(p.pid)\n"
+            "PY\n"
         )
-        launch_cmd = f"{shlex.quote(f'{root}/.venv/bin/python')} -c {shlex.quote(launch_py)}"
         try:
             rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
         except Exception as exc:
+            print(f"[RapidWing start-optimize] SSH exception: {exc!r}", flush=True)
             raise HTTPException(status_code=504, detail=f"SSH launch error: {exc}") from exc
         if rc != 0:
-            raise HTTPException(status_code=500, detail=f"Failed to launch remote optimizer: {err.strip()}")
+            msg = (err.strip() or out.strip() or f"exit code {rc}")
+            print(f"[RapidWing start-optimize] Remote launch failed (rc={rc}): {msg}", flush=True)
+            raise HTTPException(status_code=500, detail=f"Failed to launch remote optimizer (rc={rc}): {msg}")
         pid = out.strip().splitlines()[-1].strip() if out.strip() else "unknown"
         job = studio_state.register_job(kind="remote_optimize", study_name=study.study_name, out_dir=remote_out)
         job.remote_pid = pid
