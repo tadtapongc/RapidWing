@@ -518,17 +518,39 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             extra_flags.append("--verify")
         if req.multipoint:
             extra_flags.append("--multipoint")
-        flags_str = " ".join(extra_flags)
         sampler = req.sampler if req.sampler != "qlognehvi" else "optuna"
 
-        launch_cmd = (
-            f"cd {shlex.quote(root)} && source .venv/bin/activate && "
-            f"nohup rapidwing optimize {shlex.quote(remote_study_json)} "
-            f"--out {shlex.quote(remote_out)} --runner slurm --sampler {shlex.quote(sampler)} "
-            f"--n-trials {int(req.n_trials)} {flags_str} "
-            f"> {shlex.quote(remote_log)} 2>&1 < /dev/null & echo $!"
+        # Use Python Popen(start_new_session=True, close_fds=True) so SSH channel closes
+        # immediately after printing PID instead of hanging on inherited nohup FDs.
+        rw_bin = f"{root}/.venv/bin/rapidwing"
+        argv = [
+            rw_bin,
+            "optimize",
+            remote_study_json,
+            "--out",
+            remote_out,
+            "--runner",
+            "slurm",
+            "--sampler",
+            sampler,
+            "--n-trials",
+            str(int(req.n_trials)),
+            *extra_flags,
+        ]
+        launch_py = (
+            "import json, os, subprocess; "
+            f"logf = open({remote_log!r}, 'ab'); "
+            f"env = os.environ.copy(); env['PATH'] = {f'{root}/.venv/bin'!r} + ':' + env.get('PATH', ''); "
+            f"p = subprocess.Popen({argv!r}, cwd={root!r}, env=env, "
+            "stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, "
+            "close_fds=True, start_new_session=True); "
+            "logf.close(); print(p.pid)"
         )
-        rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
+        launch_cmd = f"{shlex.quote(f'{root}/.venv/bin/python')} -c {shlex.quote(launch_py)}"
+        try:
+            rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
+        except Exception as exc:
+            raise HTTPException(status_code=504, detail=f"SSH launch error: {exc}") from exc
         if rc != 0:
             raise HTTPException(status_code=500, detail=f"Failed to launch remote optimizer: {err.strip()}")
         pid = out.strip().splitlines()[-1].strip() if out.strip() else "unknown"
