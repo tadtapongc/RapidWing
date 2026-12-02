@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from dataclasses import replace
 import math
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -11,8 +13,12 @@ import pytest
 
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import compute_series_stats, evaluate_trial
-from rapidwing.cfd.rapidfoam_adapter import build_rapidfoam_config, generate_case
-from rapidwing.cfd.runner import RunHandle, SlurmRunner
+from rapidwing.cfd.rapidfoam_adapter import (
+    build_rapidfoam_config,
+    estimate_slurm_walltime,
+    generate_case,
+)
+from rapidwing.cfd.runner import RunHandle, SlurmRunner, job_environment
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.schema import StudyConfig
 
@@ -267,3 +273,85 @@ def test_slurm_runner_auto_retries_once_on_node_fail(tmp_path: Path) -> None:
         assert second_poll is not None
         assert second_poll.state == "COMPLETED"
         assert second_poll.attempts == 2
+
+
+def _walltime_hours(limit: str) -> float:
+    days, _, hms = limit.rpartition("-")
+    h, m, sec = (int(x) for x in hms.split(":"))
+    return (int(days) if days else 0) * 24 + h + m / 60 + sec / 3600
+
+
+def test_walltime_covers_the_measured_standard_run() -> None:
+    """A 20M-cell standard run solved at ~31 s/iteration on 16 ranks (cluster, verify stage).
+
+    The old fixed 8 h preset could not fit meshing plus 2500 iterations, so every
+    verification job ended in TIMEOUT. The estimate must cover the measured run.
+    """
+    measured_hours = (77 * 60 + 2500 * 31.0) / 3600  # ~22.8 h
+    limit = estimate_slurm_walltime("standard", n_procs=16)
+    assert _walltime_hours(limit) >= measured_hours
+    assert _walltime_hours(limit) <= 14 * 24
+    assert limit.count("-") == 1  # > 24 h uses SLURM's D-HH:MM:SS form
+
+    # More ranks and fewer iterations shorten it; never below the 4 h floor.
+    assert _walltime_hours(estimate_slurm_walltime("standard", n_procs=48)) < _walltime_hours(limit)
+    assert _walltime_hours(estimate_slurm_walltime("standard", n_procs=16, end_time=1000)) < _walltime_hours(limit)
+    assert estimate_slurm_walltime("fast", n_procs=192, end_time=10, max_cells=1e5) == "04:00:00"
+    # Capped at the cu_hpc QoS limit of 14 days.
+    assert _walltime_hours(estimate_slurm_walltime("fine", n_procs=1)) == 14 * 24
+
+
+def test_config_sets_walltime_unless_the_study_pins_it() -> None:
+    study = StudyConfig.from_json(STUDY_PATH)
+    design = study.build_design()
+    cfd = study.cfd
+
+    std = build_rapidfoam_config(design, cfd, fidelity="standard")
+    assert std["slurm"]["time"] == estimate_slurm_walltime("standard", n_procs=cfd.n_procs)
+    assert _walltime_hours(std["slurm"]["time"]) > 8
+
+    auto = replace(cfd, slurm={**cfd.slurm, "time": "auto"})
+    assert build_rapidfoam_config(design, auto, fidelity="standard")["slurm"]["time"] == std["slurm"]["time"]
+
+    pinned = replace(cfd, slurm={**cfd.slurm, "time": "06:00:00"})
+    assert build_rapidfoam_config(design, pinned, fidelity="standard")["slurm"]["time"] == "06:00:00"
+    assert "time" not in cfd.slurm  # the study config itself is not mutated
+
+
+def test_job_environment_drops_the_submitting_virtualenv() -> None:
+    """sbatch exports the caller's env; a venv python3 breaks after run.sh's ``module purge``."""
+    venv = "/work/home/u/RapidWing/.venv"
+    env = {
+        "PATH": os.pathsep.join([f"{venv}/bin", "/work/app/Python/3.10.8/bin", "/usr/bin", "/bin"]),
+        "VIRTUAL_ENV": venv,
+        "PYTHONPATH": "/work/home/u/RapidWing/src",
+        "PYTHONHOME": "/work/app/Python/3.10.8",
+        "BASH_FUNC_module%%": "() { eval $(modulecmd bash $*); }",
+        "HOME": "/work/home/u",
+    }
+    out = job_environment(env, venv_dirs=[])
+    parts = out["PATH"].split(os.pathsep)
+    assert parts[0] == "/work/app/Python/3.10.8/bin"
+    assert f"{venv}/bin" not in parts
+    for key in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"):
+        assert key not in out
+    assert out["BASH_FUNC_module%%"] == env["BASH_FUNC_module%%"]
+    assert out["HOME"] == "/work/home/u"
+    assert env["VIRTUAL_ENV"] == venv  # caller's mapping untouched
+
+    # A venv used without activation (no VIRTUAL_ENV) is still removed via venv_dirs.
+    bare = job_environment({"PATH": f"{venv}/bin{os.pathsep}/usr/bin"}, venv_dirs=[venv])
+    assert bare["PATH"] == "/usr/bin"
+
+
+def test_slurm_runner_submits_without_the_virtualenv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "run.sh").write_text("#!/bin/bash\necho ok\n", encoding="utf-8")
+    monkeypatch.setenv("VIRTUAL_ENV", "/opt/venv")
+    monkeypatch.setenv("PYTHONPATH", "/opt/src")
+    runner = SlurmRunner()
+    done = MagicMock(returncode=0, stdout="Submitted batch job 4242\n", stderr="")
+    with patch("rapidwing.cfd.runner.subprocess.run", return_value=done) as mock_run:
+        handle = runner.submit(tmp_path)
+    assert handle.job_id == "4242"
+    env = mock_run.call_args.kwargs["env"]
+    assert "VIRTUAL_ENV" not in env and "PYTHONPATH" not in env

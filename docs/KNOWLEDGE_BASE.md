@@ -140,6 +140,11 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   `<remote>/runs/<name>/optimizer.log`.
 - Both SLURM runners pass `--exclude` (default `cpu-dx360m4-[01-02]`, nodes without AVX2) and
   resubmit once on `NODE_FAIL`/`BOOT_FAIL`/`PREEMPTED` or exit code 132/4 (SIGILL).
+- `SlurmRunner` submits with `job_environment()`: the caller's environment minus its virtualenv
+  (venv `bin` on PATH, `VIRTUAL_ENV`, `PYTHONHOME`, `PYTHONPATH`). sbatch exports the submitting
+  shell into the job, and `run.sh` runs `module purge`, so a venv `python3` would fail with
+  `libpython3.10.so.1.0` missing and the convergence monitor would never run. The monitor is
+  stdlib-only and runs on the node's system `python3` (3.6).
 - `LocalRunner` runs `bash Allrun` in the case directory, so it needs bash and OpenFOAM on PATH.
 
 ### 3.5 Web Studio (`web/`)
@@ -249,6 +254,12 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   - `reconstruct: "none"` enables `purge_write: 1`.
   - `fast` fidelity sets `end_time: 1000`; RapidFOAM's convergence monitor usually stops earlier.
   - `monitor.fail_on_divergence` defaults to true.
+- **SLURM walltime is estimated per case** when `cfd.slurm.time` is unset or `"auto"`
+  (`estimate_slurm_walltime`): meshing plus the full `end_time` iterations for the
+  fidelity's `maxGlobalCells`, divided by `n_procs`, plus 25% margin, clamped to 4 h - 14 days.
+  RapidFOAM's fixed preset (standard: 8 h) ignores core count: a 20M-cell standard run on 16
+  ranks takes ~31 s/iteration (~23 h for 2500 iterations) and timed out. The cost constants
+  were measured on the cluster; a pinned `slurm.time` is passed through unchanged.
 
 **Feasibility and provenance:**
 - **Feasibility policy (`evaluate_trial`):**

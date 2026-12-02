@@ -23,6 +23,58 @@ _FIDELITY_CELLS_PER_LENGTH: dict[str, float] = {
 }
 
 
+_FIDELITY_RUN_SIZE: dict[str, tuple[int, int]] = {
+    # (end_time, maxGlobalCells) matching RapidFOAM FIDELITY_PRESETS
+    "fast": (800, 10_000_000),
+    "standard": (2500, 20_000_000),
+    "fine": (2500, 32_000_000),
+}
+
+# Walltime cost model, measured on the CU eScience cluster (16 ranks, 3-element rear wing):
+# standard meshed 20.9M cells in ~77 min and solved at ~31 s/iteration (2.4e-5 core-s per
+# cell-iteration); fast solved 4.1M cells at ~8.3 s/iteration (3.2e-5). Cell count is taken
+# as snappyHexMesh's maxGlobalCells cap, which standard runs reach.
+_SOLVE_CORE_SECONDS_PER_CELL_ITER = 3.3e-5
+_MESH_CORE_SECONDS_PER_CELL = 3.6e-3
+_WALLTIME_OVERHEAD_S = 1800.0
+_WALLTIME_SAFETY = 1.25
+_WALLTIME_MIN_S = 4 * 3600
+_WALLTIME_MAX_S = 14 * 24 * 3600  # cu_hpc QoS limit
+
+
+def _format_slurm_time(seconds: float) -> str:
+    """Format seconds as a SLURM ``D-HH:MM:SS`` limit, rounded up to the whole hour."""
+    hours = int(-(-seconds // 3600))
+    days, hours = divmod(hours, 24)
+    return f"{days}-{hours:02d}:00:00" if days else f"{hours:02d}:00:00"
+
+
+def estimate_slurm_walltime(
+    fidelity: str,
+    *,
+    n_procs: int,
+    end_time: float | None = None,
+    max_cells: float | None = None,
+) -> str:
+    """Estimate a SLURM walltime that fits meshing plus the full ``end_time`` iterations.
+
+    RapidFOAM's presets use a fixed walltime per fidelity (standard: 8 h), which is
+    independent of core count; at 16 ranks a 20M-cell standard run needs ~22 h for
+    2500 iterations and was killed by TIMEOUT. The convergence monitor usually stops
+    earlier, but the limit must cover a run that never meets its criterion.
+    """
+    preset_end, preset_cells = _FIDELITY_RUN_SIZE.get(fidelity, _FIDELITY_RUN_SIZE["standard"])
+    iters = float(end_time) if end_time not in (None, "") else float(preset_end)
+    cells = float(max_cells) if max_cells not in (None, "") else float(preset_cells)
+    cores = max(int(n_procs), 1)
+    seconds = (
+        cells * _MESH_CORE_SECONDS_PER_CELL / cores
+        + cells * iters * _SOLVE_CORE_SECONDS_PER_CELL_ITER / cores
+        + _WALLTIME_OVERHEAD_S
+    ) * _WALLTIME_SAFETY
+    return _format_slurm_time(min(max(seconds, _WALLTIME_MIN_S), _WALLTIME_MAX_S))
+
+
 def resolve_study_domain_box(
     design: WingDesign,
     *,
@@ -223,6 +275,13 @@ def build_rapidfoam_config(
         for k, v in cfd_cfg.parallel.items():
             if v not in (None, ""):
                 parallel_cfg[k] = v
+    if slurm_cfg.get("time") in (None, "", "auto"):
+        slurm_cfg["time"] = estimate_slurm_walltime(
+            resolved_fidelity,
+            n_procs=int(parallel_cfg["n_procs"]),
+            end_time=solver_cfg.get("end_time"),
+            max_cells=mesh_params.get("maxGlobalCells"),
+        )
 
     sym_plane = float(domain_ov["symmetry_plane"]) if domain_ov.get("symmetry_plane") is not None else 0.0
     cfg: dict[str, Any] = {

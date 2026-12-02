@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -125,6 +126,44 @@ _SBATCH_ID_RE = re.compile(r"Submitted batch job\s+(\d+)")
 _RETRYABLE_SLURM_STATES = {"NODE_FAIL", "BOOT_FAIL", "PREEMPTED"}
 
 
+_PYTHON_ENV_VARS = ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH")
+
+
+def job_environment(
+    environ: dict[str, str] | None = None,
+    venv_dirs: list[str] | None = None,
+) -> dict[str, str]:
+    """Environment for ``sbatch``: the caller's, minus its Python virtualenv.
+
+    sbatch exports the submitting shell's environment into the job. RapidFOAM's
+    ``run.sh`` then runs ``module purge``, which unloads the Python module the
+    venv's ``python3`` links against, so ``python3 ./convergence_monitor.py``
+    dies with "libpython3.10.so.1.0: cannot open shared object file" and no run
+    is ever checked for convergence or divergence. The monitor is stdlib-only
+    and runs on the node's system ``python3``, so the venv (its ``bin`` on PATH,
+    ``VIRTUAL_ENV``, ``PYTHONHOME``, ``PYTHONPATH``) is removed. Everything
+    else, including the ``module`` shell function, is kept.
+    """
+
+    env = dict(os.environ if environ is None else environ)
+    roots = [d for d in (venv_dirs or []) if d]
+    if env.get("VIRTUAL_ENV"):
+        roots.append(env["VIRTUAL_ENV"])
+    if venv_dirs is None and sys.prefix != sys.base_prefix:
+        roots.append(sys.prefix)
+    for key in _PYTHON_ENV_VARS:
+        env.pop(key, None)
+
+    def _norm(p: str) -> str:
+        return os.path.normpath(p).rstrip("/\\")
+
+    venv_bins = {_norm(os.path.join(r, sub)) for r in roots for sub in ("bin", "Scripts")}
+    if "PATH" in env:
+        kept = [p for p in env["PATH"].split(os.pathsep) if p and _norm(p) not in venv_bins]
+        env["PATH"] = os.pathsep.join(kept)
+    return env
+
+
 def _is_retryable_failure(state: str, exit_code: int | None) -> bool:
     """True for SLURM node failures or SIGILL (exit code 132 on non-AVX2 nodes)."""
     upper = state.upper().split()[0] if state else ""
@@ -153,7 +192,14 @@ class SlurmRunner(CaseRunner):
         if self.exclude:
             cmd.extend(["--exclude", self.exclude])
         cmd.append(str(script.name))
-        proc = subprocess.run(cmd, cwd=str(case_dir), capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            cwd=str(case_dir),
+            capture_output=True,
+            text=True,
+            check=False,
+            env=job_environment(),
+        )
         if proc.returncode != 0:
             raise RuntimeError(f"sbatch failed in {case_dir}: {proc.stderr.strip()}")
         m = _SBATCH_ID_RE.search(proc.stdout)
