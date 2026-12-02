@@ -8,13 +8,14 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from rapidwing.cad.step_exporter import export_wing_step
+from rapidwing.cad.step_exporter import build123d_available, export_wing_step
 from rapidwing.cad.stl_builder import export_combined_stl, export_wing_stls
 from rapidwing.cfd.rapidfoam_adapter import generate_case
 from rapidwing.cfd.runner import CaseRunner, LocalRunner, SlurmRunner, SshSlurmRunner
 from rapidwing.cfd.screen_2d import run_2d_screen
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
+from rapidwing.optimize.container import ContainerEnv, export_step_in_container
 from rapidwing.optimize.driver import OptimizationDriver
 from rapidwing.optimize.report import generate_study_report
 from rapidwing.schema import StudyConfig
@@ -176,6 +177,12 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+_CONTAINER_HELP = (
+    "Apptainer image (.sif or sandbox dir) providing libraries the host lacks (BoTorch, build123d); "
+    "default $RAPIDWING_CONTAINER"
+)
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
     study = StudyConfig.from_json(args.study)
     params = _parse_overrides(args.set)
@@ -186,7 +193,11 @@ def _cmd_export(args: argparse.Namespace) -> int:
         print(f"Pre-CFD validation FAILED: {res.summary}", file=sys.stderr)
         return 1
 
-    out_path = export_wing_step(geom, args.step)
+    container = ContainerEnv.resolve(args.container)
+    if not build123d_available() and container is not None:
+        out_path = export_step_in_container(container, study, params, design.name, args.step)
+    else:
+        out_path = export_wing_step(geom, args.step)
     print(f"Exported smooth NURBS STEP assembly to {out_path}")
     return 0
 
@@ -218,6 +229,7 @@ def _cmd_optimize(args: argparse.Namespace) -> int:
     else:
         raise ValueError(f"Unsupported runner {args.runner!r}")
 
+    container = ContainerEnv.resolve(args.container)
     with OptimizationDriver(
         study,
         args.out,
@@ -225,6 +237,7 @@ def _cmd_optimize(args: argparse.Namespace) -> int:
         sampler=args.sampler,
         seed=args.seed,
         poll_interval_s=args.poll_interval,
+        container=container,
     ) as driver:
         print(
             f"Starting study {study.study_name!r} (sampler={driver.active_proposer.name}, "
@@ -249,6 +262,7 @@ def _cmd_optimize(args: argparse.Namespace) -> int:
         args.out,
         export_winners=True,
         export_step=args.export_step,
+        container=container,
     )
     print(
         f"Report written to {summary['files']['report_md']} "
@@ -264,6 +278,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         args.run_dir,
         export_winners=not args.no_winners,
         export_step=args.export_step,
+        container=ContainerEnv.resolve(args.container),
     )
     print(f"Pareto report written: {summary['files']['report_md']}")
     print(f"Pareto SVG plot:       {summary['files']['pareto_svg']}")
@@ -337,6 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--name", default=None, help="Override assembly name")
     p_exp.add_argument("--set", action="append", help="Override parameter (key=value)")
     p_exp.add_argument("--force", action="store_true", help="Export even if pre-CFD validation fails")
+    p_exp.add_argument("--container", default=None, help=_CONTAINER_HELP)
     p_exp.set_defaults(func=_cmd_export)
 
     p_opt = sub.add_parser("optimize", help="Run closed-loop multi-objective BO (Sobol -> qLogNEHVI/Optuna)")
@@ -354,6 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run Stage 2 off-design check (DRS-open for rear wing, braking-dive for front wing)",
     )
     p_opt.add_argument("--export-step", action="store_true", help="Export SolidWorks .step for winners")
+    p_opt.add_argument("--container", default=None, help=_CONTAINER_HELP)
     p_opt.add_argument("--ssh-host", default=None)
     p_opt.add_argument("--ssh-user", default=None)
     p_opt.add_argument("--ssh-key", default=None)
@@ -366,6 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--run-dir", required=True, help="Completed or in-progress study directory")
     p_rep.add_argument("--export-step", action="store_true", help="Export SolidWorks .step for winners")
     p_rep.add_argument("--no-winners", action="store_true", help="Skip exporting winner CAD files")
+    p_rep.add_argument("--container", default=None, help=_CONTAINER_HELP)
     p_rep.set_defaults(func=_cmd_report)
 
     p_2d = sub.add_parser("screen2d", help="Stage 0 2D Gmsh + OpenFOAM pre-screener with 3D AoA margin lifter")

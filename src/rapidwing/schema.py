@@ -633,6 +633,21 @@ class OptimizationConfig:
             ),
         )
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sampler": self.sampler,
+            "dispatch": self.dispatch,
+            "max_concurrent": self.max_concurrent,
+            "warmup_sobol_trials": self.warmup_sobol_trials,
+            "n_trials": self.n_trials,
+            "min_downforce_N": self.min_downforce_N,
+            "ref_point": dict(self.ref_point) if self.ref_point is not None else None,
+            "lap_time_drag_weight_k": self.lap_time_drag_weight_k,
+            "max_accept_drift_pct": self.max_accept_drift_pct,
+            "max_accept_std_pct": self.max_accept_std_pct,
+            "objectives": [dict(o) for o in self.objectives],
+        }
+
 
 @dataclass(frozen=True)
 class StudyConfig:
@@ -697,6 +712,30 @@ class StudyConfig:
     @classmethod
     def from_json(cls, path: str | Path) -> StudyConfig:
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize so that ``StudyConfig.from_dict(s.to_dict()) == s`` (e.g. to hand a study to a container)."""
+        out: dict[str, Any] = {
+            "study_name": self.study_name,
+            "wing_type": self.wing_type,
+            "half_span": self.half_span,
+            "rules_box": self.rules_box.to_dict(),
+            "elements": [e.to_dict() for e in self.elements],
+            "design_space": {k: [lo, hi] for k, (lo, hi) in self.design_space.items()},
+            "endplate": self.endplate.to_dict(),
+            "footplate": self.footplate.to_dict(),
+            "stations": [s.to_dict() for s in self.station_transforms],
+            "anchor_mode": self.anchor_mode,
+            "anchor_z": self.anchor_z,
+            "anchor_y": self.anchor_y,
+            "keepout_boxes": [b.to_dict() for b in self.keepout_boxes],
+            "constraints": self.constraints.to_dict(),
+            "cfd": self.cfd.to_dict(),
+            "optimization": self.optimization.to_dict(),
+        }
+        if self.ride_height_m is not None:
+            out["ride_height_m"] = self.ride_height_m
+        return out
 
     def build_design(
         self,

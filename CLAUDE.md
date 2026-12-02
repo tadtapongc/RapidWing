@@ -31,6 +31,10 @@ pytest locally before saying a change works. Locally, four tests skip because th
 BoTorch and build123d extras are missing; that is expected (CI runs the Optuna ones).
 There is no type checker.
 
+On the cluster, BoTorch and STEP export run in an Apptainer image (`container/README.md`,
+`optimize/container.py`), selected by `--container` or `RAPIDWING_CONTAINER`. The image holds
+libraries only; rebuild it (`.github/workflows/container.yml`) only when `container/` changes.
+
 ## Hard rules
 
 - **RapidFOAM is read-only from here.** All coupling goes through `src/rapidwing/cfd/`

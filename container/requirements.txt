@@ -1,0 +1,9 @@
+# Pinned third-party libraries for the RapidWing Apptainer image (see container/README.md).
+# torch comes from PyTorch's CPU-only index in the Dockerfile; RapidWing itself is mounted from the host.
+numpy==2.5.5
+scipy==1.18.1
+botorch==0.18.1
+gpytorch==1.15.2
+optuna==5.1.0
+gmsh==4.15.2
+build123d==0.13.0

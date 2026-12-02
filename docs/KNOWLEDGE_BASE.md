@@ -117,13 +117,18 @@ Proposer selection (`build_proposer`):
 | `auto` (CLI default) | BoTorch → Optuna → SciPy, first one available | — |
 | `qlognehvi` | `BoTorchQLogNEHVIProposer` (`ModelListGP`, `train_Yvar = sem²`, feasibility GP) | `SciPySurrogateProposer` + warning |
 | `optuna` | `OptunaProposer` (multivariate TPE; CFD failures as a constraint) | `SciPySurrogateProposer` + warning |
+| `scipy` | `SciPySurrogateProposer` (RBF surrogate + hypervolume) | — |
+
+"BoTorch" in `auto` and `qlognehvi` means in-process if torch/BoTorch import, else
+`ContainerProposer` when a container is configured and has them (section 3.4); only then the
+fallbacks above.
 
 `OptunaProposer` rebuilds its Optuna study from the store on every call, so its sampler must
 be stateless. Don't switch it to NSGA-II: rebuilt trials carry no generation, so NSGA-II never
 leaves its random first generation (population 50) within a CFD-sized budget.
-| `scipy` | `SciPySurrogateProposer` (RBF surrogate + hypervolume) | — |
 
-If a proposer returns no valid candidate, the driver falls back to Sobol.
+If a proposer returns no valid candidate, the driver falls back to Sobol, and those trials are
+recorded with sampler `sobol`, not the proposer's name.
 
 **Resuming after an interruption.** Each stage starts with `_recover_orphans(stage)`, which
 handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
@@ -153,6 +158,21 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   `libpython3.10.so.1.0` missing and the convergence monitor would never run. The monitor is
   stdlib-only and runs on the node's system `python3` (3.6).
 - `LocalRunner` runs `bash Allrun` in the case directory, so it needs bash and OpenFOAM on PATH.
+- **Container (Apptainer) for the cluster's missing libraries** (`optimize/container.py`,
+  `container/README.md`). The cluster's glibc 2.17 caps torch at 2.6 and has no OCP wheel for
+  build123d. With `--container PATH` or `RAPIDWING_CONTAINER` set, the BoTorch proposer and STEP
+  export run in an Apptainer image (`ghcr.io/tadtapongc/rapidwing-env`, built by
+  `.github/workflows/container.yml`) as short subprocesses:
+  `apptainer exec --cleanenv --env PYTHONPATH=<host src dirs> --bind ... IMAGE python3 -m
+  rapidwing.optimize.container_worker {check|propose|export-step}`. Requests and responses are
+  JSON files in a temp dir (`StudyConfig.to_dict`, `TrialRecord` as a dict). Orchestration stays
+  native because `sbatch` is not in the image and `study.db` has one writer. The image holds
+  libraries only; RapidWing/RapidFOAM come from the host checkouts, so code changes need no
+  rebuild. `--cleanenv` keeps the host module environment (`LD_LIBRARY_PATH`) out.
+  `ContainerProposer` raises on any failure, and the worker refuses when BoTorch can't import
+  in the image, rather than letting a silent fallback be recorded as `qlognehvi@container`.
+  Use an unpacked sandbox (`apptainer build --sandbox`), not a `.sif`: the cluster has no
+  squashfuse, so a `.sif` is unpacked on every call.
 
 ### 3.5 Web Studio (`web/`)
 
@@ -200,6 +220,8 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 | `cfd/screen_2d.py` | Stage 0 2D Gmsh + `simpleFoam` cases and `lift_2d_bounds_to_3d` (adds an upper AoA margin, CLI default 8°). |
 | `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance` (plus `find_same_setup` for verify/multipoint). `discard_trial` deletes a row that never produced a verdict. |
 | `optimize/objectives.py` | `pareto_front`, `compute_hypervolume_2d`, `lap_time_score` (`J = DF − k·Drag`), `select_top_k_for_verification`, `fidelity_rank_correlation`. |
+| `optimize/container.py` | `ContainerEnv(image)`: `resolve(value)` (argument, else `$RAPIDWING_CONTAINER`, else `None`), `command`/`run` (raises `ContainerError`), `has_modules`. `export_step_in_container`. Host side only. |
+| `optimize/container_worker.py` | Runs inside the image: `check`, `propose`, `export-step`. Never starts a container itself. |
 | `optimize/report.py` | `generate_study_report` → `<run>/report/` containing `report.md`, `pareto.csv`, `all_trials.csv`, `pareto_iso_laptime.svg`, `summary.json` and `winners/`. |
 
 ---
@@ -342,6 +364,11 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
     Optuna and Studio tests run. BoTorch, build123d and gmsh tests still skip in CI.
   - RapidFOAM is checked out as a sibling at the pinned commit `RAPIDFOAM_REF`. Bump it on
     purpose when RapidWing should follow a newer RapidFOAM.
+- **Container image** (`.github/workflows/container.yml`): runs when `container/`,
+  `optimize/container*.py` or the workflow change. Builds the image, runs
+  `container/smoke_test.py` inside it (imports, a real BoTorch proposal, a STEP export), and
+  pushes `:latest` (main), `:pr-N` and `:sha-…` to `ghcr.io/tadtapongc/rapidwing-env`. This is
+  the only place BoTorch and build123d are exercised automatically.
 - There is no type checker.
 - `test_architecture.py` enforces the import rules from CLAUDE.md (layers, cluster-safe
   `geometry`/`cad`, RapidFOAM only via `cfd/`, lazy optional extras, web stack only in `web/`).
@@ -360,6 +387,7 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 | `test_phase3.py` | front wing stations/footplate, multipoint, 2D screen and bound lifting |
 | `test_architecture.py` | import boundaries and optional-extra laziness (AST scan of `src/`) |
 | `test_web_studio.py` | Studio router functions (preview, STL/zip, CFD plan, runs) |
+| `test_container.py` | `StudyConfig` JSON round trip, `ContainerEnv` command/resolve, `ContainerProposer` and STEP export through a real subprocess (this interpreter stands in for the image), loud failures, Sobol fallback labelling |
 
 ---
 
