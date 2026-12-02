@@ -164,6 +164,60 @@ def job_environment(
     return env
 
 
+PENDING_SLURM_STATES = frozenset({"PENDING", "CONFIGURING"})
+
+
+def active_slurm_jobs() -> dict[str, str] | None:
+    """Map each of this user's queued or running SLURM job ids to its state.
+
+    ``None`` means the queue could not be read (no SLURM here, or ``squeue`` failed), so a
+    caller cannot tell a running case from a stopped one.
+    """
+    import getpass
+
+    try:
+        proc = subprocess.run(
+            ["squeue", "-u", getpass.getuser(), "-h", "-o", "%i|%T"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    jobs: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        job_id, _, state = line.strip().partition("|")
+        if job_id:
+            jobs[job_id] = state.strip()
+    return jobs
+
+
+def sweep_trial_state(
+    *,
+    feasible: bool,
+    status: str,
+    job_id: str | None,
+    active_jobs: dict[str, str] | None,
+) -> str:
+    """Display state for a sweep case, which has no store row to say whether it is still running.
+
+    The SLURM queue decides first: a case whose job is queued or running is ``PENDING`` or
+    ``RUNNING``, whatever its partial results look like (a run in progress is "incomplete").
+    Otherwise a feasible case is ``COMPLETE`` and anything else ``CFD_FAILED``. Without a queue
+    to ask (``active_jobs is None``), a case with no or partial data may still be running.
+    """
+    if active_jobs is not None and job_id and str(job_id) in active_jobs:
+        return "PENDING" if active_jobs[str(job_id)] in PENDING_SLURM_STATES else "RUNNING"
+    if feasible:
+        return "COMPLETE"
+    if active_jobs is None and status in ("no_data", "incomplete"):
+        return "RUNNING"
+    return "CFD_FAILED"
+
+
 def _is_retryable_failure(state: str, exit_code: int | None) -> bool:
     """True for SLURM node failures or SIGILL (exit code 132 on non-AVX2 nodes)."""
     upper = state.upper().split()[0] if state else ""

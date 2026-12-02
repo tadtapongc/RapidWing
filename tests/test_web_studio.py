@@ -634,3 +634,17 @@ def test_sampler_check_reports_what_the_cluster_will_use(monkeypatch) -> None:
 
     with pytest.raises(Exception, match="Unknown sampler"):
         check_sampler(mode="local_run", sampler="nsga2")
+
+
+def test_remote_sweep_script_is_valid_python_and_asks_the_queue(monkeypatch) -> None:
+    # The sweep view runs this script on the cluster; a syntax slip there only shows up remotely.
+    import ast
+
+    from rapidwing.web.routers.runs import _load_remote_run
+
+    ssh = _RecordingSSH(reply="[]\n")
+    _connected_cluster(monkeypatch, ssh)
+    _load_remote_run("pos_test_trial6", "sweep")
+    script = ssh.commands[-1].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    ast.parse(script)
+    assert "active_slurm_jobs()" in script and "sweep_trial_state(" in script

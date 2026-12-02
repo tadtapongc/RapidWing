@@ -19,7 +19,7 @@ from scipy.stats.qmc import Sobol
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import convergence_summary, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import generate_case
-from rapidwing.cfd.runner import LocalRunner, SshSlurmRunner
+from rapidwing.cfd.runner import LocalRunner, SshSlurmRunner, active_slurm_jobs, sweep_trial_state
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.container import ContainerEnv
@@ -227,6 +227,7 @@ def _evaluate_local_sweep(run_dir: Path) -> dict[str, Any]:
         return _attach_pareto_summary(run_dir.name, "sweep", cached.get("trials", []))
 
     trials: list[dict[str, Any]] = []
+    active_jobs = active_slurm_jobs()
     for idx, row in enumerate(manifest):
         cdir = row.get("case_dir")
         param_name = row.get("param", "value")
@@ -235,12 +236,15 @@ def _evaluate_local_sweep(run_dir: Path) -> dict[str, Any]:
         if cdir and Path(cdir).is_dir():
             ev = evaluate_trial(cdir)
             d = ev.to_dict()
+            state = sweep_trial_state(
+                feasible=ev.feasible, status=ev.status, job_id=row.get("job_id"), active_jobs=active_jobs
+            )
             d.update(
                 {
                     "trial_id": idx + 1,
                     "name": row.get("name", f"pt{idx:02d}"),
                     "stage": "explore",
-                    "state": "COMPLETE" if ev.feasible else ("RUNNING" if ev.status == "no_data" else "CFD_FAILED"),
+                    "state": state,
                     "params": params,
                     "sweep_param": param_name,
                     "sweep_value": val,
@@ -319,8 +323,10 @@ def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
             "import json\n"
             "from pathlib import Path\n"
             "from rapidwing.cfd.evaluator import evaluate_trial\n"
+            "from rapidwing.cfd.runner import active_slurm_jobs, sweep_trial_state\n"
             f"run_dir = Path({remote_dir!r})\n"
             "manifest = json.loads((run_dir / 'sweep_manifest.json').read_text())\n"
+            "active_jobs = active_slurm_jobs()\n"
             "trials = []\n"
             "for idx, row in enumerate(manifest):\n"
             "    cdir = row.get('case_dir')\n"
@@ -331,7 +337,8 @@ def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
             "        ev = evaluate_trial(cdir)\n"
             "        d = ev.to_dict()\n"
             "        d.update({'trial_id': idx+1, 'name': row.get('name', f'pt{idx:02d}'), 'stage': 'explore',\n"
-            "                  'state': 'COMPLETE' if ev.feasible else ('RUNNING' if ev.status == 'no_data' else 'CFD_FAILED'),\n"  # noqa: E501 (verbatim remote script)
+            "                  'state': sweep_trial_state(feasible=ev.feasible, status=ev.status,\n"
+            "                                             job_id=row.get('job_id'), active_jobs=active_jobs),\n"
             "                  'params': params, 'sweep_param': p_name, 'sweep_value': val,\n"
             "                  'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})})\n"
             "        trials.append(d)\n"
