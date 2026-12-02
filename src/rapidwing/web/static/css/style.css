@@ -1912,3 +1912,36 @@ pre.log-box {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Study switch: cover the page until the chosen study has loaded (switchStudy in app.js). */
+#study-loading-overlay {
+  position: fixed;
+  inset: var(--header-height, 46px) 0 0 0;
+  z-index: 240;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(2px);
+}
+#study-loading-overlay.visible { display: flex; }
+.study-loading-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--bg-surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.study-loading-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-hover);
+  border-top-color: var(--accent-primary);
+  border-radius: 50%;
+  animation: study-loading-spin 0.8s linear infinite;
+}
+@keyframes study-loading-spin { to { transform: rotate(360deg); } }

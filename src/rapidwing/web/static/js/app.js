@@ -25,6 +25,9 @@ const state = {
   wingBuilder: null,
   cfdSetup: null,
   liveSyncTimer: null,
+  // Bumped on every study switch. Async results carry the value they started with and are
+  // dropped if it changed, so a slow reply for the old study never draws over the new one.
+  studyGen: 0,
 };
 
 function toast(msg, kind = 'info') {
@@ -86,6 +89,82 @@ function switchTab(tabId) {
 }
 
 // ==================== DESIGNER (TAB 1) ====================
+
+/** Clear everything on screen that belongs to the study being left. */
+function clearStudyView() {
+  state.lastPreview = null;
+  const svg = document.getElementById('svg-2d-canvas');
+  if (svg) svg.innerHTML = '';
+  if (state.viewer3d) state.viewer3d.clearModel();
+  const chipsBar = document.getElementById('part-chips-bar');
+  if (chipsBar) chipsBar.style.display = 'none';
+  const chips = document.getElementById('part-chip-list');
+  if (chips) chips.innerHTML = '';
+  document.getElementById('designer-timing-badge').textContent = '-- ms';
+  document.getElementById('designer-hash-badge').textContent = '#--------';
+  const badge = document.getElementById('rules-status-badge');
+  badge.className = 'badge';
+  badge.textContent = 'Loading…';
+  document.getElementById('rules-metrics-text').textContent = '';
+  document.getElementById('rules-violations-box').innerHTML = '';
+  document.getElementById('designer-station-select').style.display = 'none';
+  const feas = document.getElementById('feasibility-result-bar');
+  if (feas) { feas.style.display = 'none'; feas.innerHTML = ''; }
+  const samplerStatus = document.getElementById('opt-sampler-status');
+  if (samplerStatus) samplerStatus.textContent = '';
+  if (state.cfdSetup) state.cfdSetup.clearForStudySwitch();
+}
+
+function setStudyLoading(on, label = '') {
+  let overlay = document.getElementById('study-loading-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'study-loading-overlay';
+    overlay.setAttribute('role', 'status');
+    overlay.innerHTML = '<div class="study-loading-card"><div class="study-loading-spinner"></div><span></span></div>';
+    document.body.appendChild(overlay);
+  }
+  overlay.querySelector('span').textContent = label ? `Loading ${label}…` : 'Loading study…';
+  overlay.classList.toggle('visible', on);
+  document.getElementById('study-preset-select').disabled = on;
+}
+
+/**
+ * Switch to another study: wipe the old one, re-read the chosen study from disk, and keep the
+ * page covered until its preview (and 3D view / CFD plan, if open) has loaded.
+ * Returns true if the switch completed and is still the current one.
+ */
+async function switchStudy(studyFile) {
+  const sel = document.getElementById('study-preset-select');
+  const prev = state.currentStudy;
+  if (prev && prev.file !== studyFile && state.draftDirty) {
+    if (!window.confirm(`"${prev.study_name}" has unsaved changes. Discard them and switch study?`)) {
+      sel.value = prev.file;
+      return false;
+    }
+  }
+  const gen = ++state.studyGen;
+  const label = (state.studies.find(s => s.file === studyFile) || {}).study_name || studyFile;
+  clearStudyView();
+  setStudyLoading(true, label);
+  try {
+    const init = await api('/api/studies');  // fresh from disk, not the list cached at page load
+    if (gen !== state.studyGen) return false;
+    state.studies = init.studies || [];
+    state.airfoils = init.airfoils || [];
+    renderStudyOptions();
+    if (!state.studies.some(s => s.file === studyFile)) throw new Error(`studies/${studyFile} no longer exists`);
+    sel.value = studyFile;
+    await loadStudyPreset(studyFile);
+    return gen === state.studyGen;
+  } catch (err) {
+    if (gen === state.studyGen) toast(`Could not load study: ${err.message}`, 'err');
+    return false;
+  } finally {
+    if (gen === state.studyGen) setStudyLoading(false);
+  }
+}
+
 function loadStudyPreset(studyFile) {
   const found = state.studies.find(s => s.file === studyFile) || state.studies[0];
   if (!found) return;
@@ -106,15 +185,17 @@ function loadStudyPreset(studyFile) {
     state.wingBuilder.markDirty(false);
     state.wingBuilder.renderAll();
   }
+  const pending = [];
   if (state.cfdSetup) {
     state.cfdSetup.renderFromDraft();
-    if (state.cfdSetup.isTabActive()) state.cfdSetup.refreshPlan(true);
+    if (state.cfdSetup.isTabActive()) pending.push(state.cfdSetup.refreshPlan(true));
   }
   renderBoundsTable();
   renderSweepParamSelect();
   syncDraftToJsonDrawer(true);
   syncAttitudeButtons();
-  requestPreview();
+  pending.push(requestPreview());
+  return Promise.all(pending);
 }
 
 async function saveDraftStudy(filename) {
@@ -147,6 +228,7 @@ function syncAttitudeButtons() {
 
 async function requestPreview() {
   if (!state.currentStudy || !state.draftConfig) return;
+  const gen = state.studyGen;
   try {
     state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
     const data = await api('/api/design/preview', {
@@ -160,6 +242,7 @@ async function requestPreview() {
         airfoil_overrides: state.airfoilOverrides,
       }),
     });
+    if (gen !== state.studyGen) return;  // the study changed while this was in flight
     state.lastPreview = data;
     renderWing2DSVG(document.getElementById('svg-2d-canvas'), data);
     if (state.wingBuilder) state.wingBuilder.renderRulesChecklist(data);
@@ -187,9 +270,9 @@ async function requestPreview() {
     const vBox = document.getElementById('rules-violations-box');
     vBox.innerHTML = (data.violations || []).slice(0, 3).map(v => `<span class="badge badge-invalid" title="${v.message}">${v.code}</span>`).join('');
 
-    if (state.view3D) refresh3DView();
+    if (state.view3D) await refresh3DView();
   } catch (err) {
-    toast(`Preview failed: ${err.message}`, 'err');
+    if (gen === state.studyGen) toast(`Preview failed: ${err.message}`, 'err');
   }
 }
 
@@ -197,6 +280,7 @@ const debouncedPreview = debounce(requestPreview, 55);
 
 async function refresh3DView() {
   if (!state.currentStudy || !state.draftConfig) return;
+  const gen = state.studyGen;
   try {
     state.params = buildLiveParamsFromDraft(state.draftConfig, state.gurneyHeightMm);
     const bundle = await api('/api/design/stl-bundle', {
@@ -209,10 +293,11 @@ async function refresh3DView() {
         airfoil_overrides: state.airfoilOverrides,
       }),
     });
+    if (gen !== state.studyGen) return;
     state.viewer3d.loadSTLBundle(bundle);
     renderPartChips(bundle);
   } catch (err) {
-    toast(`3D STL failed: ${err.message}`, 'err');
+    if (gen === state.studyGen) toast(`3D STL failed: ${err.message}`, 'err');
   }
 }
 
@@ -335,6 +420,7 @@ function renderSweepParamSelect() {
 async function runFeasibilityCheck() {
   const btn = document.getElementById('btn-check-feasibility');
   btn.disabled = true;
+  const gen = state.studyGen;
   try {
     const res = await api('/api/runs/feasibility-check', {
       method: 'POST',
@@ -344,6 +430,7 @@ async function runFeasibilityCheck() {
         n_samples: 128,
       }),
     });
+    if (gen !== state.studyGen) return;  // result is for the study we left
     const bar = document.getElementById('feasibility-result-bar');
     bar.style.display = 'block';
     const cls = res.valid_pct >= 70 ? 'badge-valid' : (res.valid_pct >= 40 ? 'badge-warn' : 'badge-invalid');
@@ -793,10 +880,7 @@ async function reloadStudiesList(selectFile = null) {
   const init = await api('/api/studies');
   state.studies = init.studies || [];
   state.airfoils = init.airfoils || [];
-  const sel = document.getElementById('study-preset-select');
-  sel.innerHTML = state.studies
-    .map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`)
-    .join('');
+  const sel = renderStudyOptions();
   if (init.capabilities && init.capabilities.build123d) {
     const note = document.getElementById('step-capability-note');
     if (note) {
@@ -808,8 +892,20 @@ async function reloadStudiesList(selectFile = null) {
     : (state.studies[0] ? state.studies[0].file : null);
   if (target) {
     sel.value = target;
-    loadStudyPreset(target);
+    state.studyGen += 1;  // a reload is a switch too: drop replies for what was shown before
+    await loadStudyPreset(target);
   }
+}
+
+function renderStudyOptions() {
+  const sel = document.getElementById('study-preset-select');
+  sel.innerHTML = state.studies
+    .map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`)
+    .join('');
+  if (state.currentStudy && state.studies.some(s => s.file === state.currentStudy.file)) {
+    sel.value = state.currentStudy.file;
+  }
+  return sel;
 }
 
 function setJsonStatus(badgeClass, badgeText, msgText, countsText = null) {
@@ -1181,7 +1277,7 @@ async function initStudio() {
     requestPreview();
   });
 
-  document.getElementById('study-preset-select').addEventListener('change', (e) => loadStudyPreset(e.target.value));
+  document.getElementById('study-preset-select').addEventListener('change', (e) => switchStudy(e.target.value));
   document.getElementById('btn-reset-params').addEventListener('click', () => loadStudyPreset(state.currentStudy.file));
   document.getElementById('btn-download-zip').addEventListener('click', () => {
     downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides, state.draftConfig);
