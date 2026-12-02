@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from rapidwing.web.state import studio_state
+from rapidwing.web.state import normalize_remote_path, studio_state
 
 router = APIRouter(prefix="/api/cluster", tags=["cluster"])
 
@@ -49,9 +49,9 @@ def get_status() -> dict[str, Any]:
 @router.post("/connect")
 def connect_cluster(req: ClusterConnectRequest) -> dict[str, Any]:
     ssh = studio_state.get_ssh_client()
-    remote_root = (
-        req.remote_rapidwing_root.strip()
-        or f"/work/home/{req.username}/Rapidamente/cfd/RapidWing"
+    remote_root = normalize_remote_path(
+        req.remote_rapidwing_root
+        or f"/work/home/{req.username.strip()}/Rapidamente/cfd/RapidWing"
     )
     try:
         info = ssh.connect(

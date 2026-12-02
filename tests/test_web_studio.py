@@ -412,3 +412,32 @@ def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
     assert len(cases) == 2
     for c in cases:
         assert (tmp_path / "grid" / c["case_name"] / "system" / "blockMeshDict").is_file()
+
+
+def test_cluster_root_stays_posix_on_windows(tmp_path, monkeypatch) -> None:
+    """A backslash cluster root made every remote ``cd`` fail, hiding all HPC studies."""
+    import json
+
+    from rapidwing.web import state as state_mod
+    from rapidwing.web.state import normalize_remote_path
+
+    posix = "/work/home/u/Rapidamente/cfd/RapidWing"
+    assert normalize_remote_path(posix.replace("/", chr(92))) == posix
+    assert normalize_remote_path(f" {posix}/ ") == posix
+    assert normalize_remote_path("") == ""
+
+    # An already-saved bad config is repaired on load.
+    cfg_file = tmp_path / ".rapidwing_cluster.json"
+    cfg_file.write_text(json.dumps({"host": "h", "remote_rapidwing_root": posix.replace("/", "\\")}))
+    monkeypatch.setattr(state_mod, "CLUSTER_CONFIG_FILE", cfg_file)
+    assert state_mod.studio_state.load_saved_cluster_config()["remote_rapidwing_root"] == posix
+
+    # The RapidFOAM fallback derives the sibling path in POSIX form.
+    import rapidfoam.web.state as rf_state
+
+    cfg_file.unlink()
+    monkeypatch.setattr(
+        rf_state, "get_saved_cluster_config",
+        lambda: {"host": "h", "remote_repo_path": "/work/home/u/Rapidamente/cfd/RapidFOAM"},
+    )
+    assert state_mod.studio_state.load_saved_cluster_config()["remote_rapidwing_root"] == posix

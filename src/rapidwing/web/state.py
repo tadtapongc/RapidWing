@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -14,6 +14,20 @@ STUDIES_DIR = REPO_ROOT / "studies"
 RUNS_DIR = REPO_ROOT / "runs"
 AIRFOILS_DIR = REPO_ROOT / "airfoils"
 CLUSTER_CONFIG_FILE = REPO_ROOT / ".rapidwing_cluster.json"
+
+
+
+def normalize_remote_path(path: str) -> str:
+    """Return a cluster path in POSIX form (``/work/home/u/...``).
+
+    The cluster is Linux, but the Studio runs on Windows, where ``str(Path(...))``
+    turns the forward slashes of ``/work/home/u`` into backslashes. Remote ``cd``
+    then fails and the Runs list silently shows no cluster studies.
+    """
+    p = str(path or "").strip().replace("\\", "/")
+    while "//" in p:
+        p = p.replace("//", "/")
+    return p.rstrip("/") if p not in ("", "/") else p
 
 
 @dataclass
@@ -80,7 +94,11 @@ class StudioState:
     def load_saved_cluster_config(self) -> dict[str, Any]:
         if CLUSTER_CONFIG_FILE.is_file():
             try:
-                return json.loads(CLUSTER_CONFIG_FILE.read_text(encoding="utf-8"))
+                saved = json.loads(CLUSTER_CONFIG_FILE.read_text(encoding="utf-8"))
+                if isinstance(saved, dict):
+                    if saved.get("remote_rapidwing_root"):
+                        saved["remote_rapidwing_root"] = normalize_remote_path(saved["remote_rapidwing_root"])
+                    return saved
             except Exception:
                 pass
         try:
@@ -91,7 +109,7 @@ class StudioState:
                 out = dict(rf_cfg)
                 if "remote_repo_path" in out and not out.get("remote_rapidwing_root"):
                     out["remote_rapidwing_root"] = str(
-                        Path(out["remote_repo_path"]).parent / "RapidWing"
+                        PurePosixPath(normalize_remote_path(out["remote_repo_path"])).parent / "RapidWing"
                     )
                 return out
         except Exception:
