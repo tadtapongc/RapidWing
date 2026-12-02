@@ -55,7 +55,9 @@ class Wing3DViewer {
     const h = this.container.clientHeight || 440;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x08090d);
+    const isLight = document.body.classList.contains('light-theme');
+    this.scene.background = new THREE.Color(isLight ? 0xf1f5f9 : 0x08090d);
+    this.scene.fog = new THREE.FogExp2(isLight ? 0xf1f5f9 : 0x08090d, isLight ? 0.014 : 0.022);
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.01, 500);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -101,7 +103,12 @@ class Wing3DViewer {
     this.originAxes.visible = this.showAxes;
     this.scene.add(this.originAxes);
 
-    this.groundGrid = new THREE.GridHelper(6, 24, 0x00d2ff, 0x1e293b);
+    this.groundGrid = new THREE.GridHelper(
+      60,
+      60,
+      isLight ? 0x0284c7 : 0x00d2ff,
+      isLight ? 0xcbd5e1 : 0x1e293b
+    );
     this.groundGrid.visible = this.showGround;
     this.scene.add(this.groundGrid);
 
@@ -172,6 +179,75 @@ class Wing3DViewer {
     if (this._onResize) this._onResize();
   }
 
+  setTheme(isLight) {
+    if (this.scene) {
+      this.scene.background = new THREE.Color(isLight ? 0xf1f5f9 : 0x08090d);
+      this.scene.fog = new THREE.FogExp2(isLight ? 0xf1f5f9 : 0x08090d, isLight ? 0.014 : 0.022);
+      if (this.groundGrid) {
+        const pos = this.groundGrid.position.clone();
+        this.scene.remove(this.groundGrid);
+        this.groundGrid = new THREE.GridHelper(
+          60,
+          60,
+          isLight ? 0x0284c7 : 0x00d2ff,
+          isLight ? 0xcbd5e1 : 0x1e293b
+        );
+        this.groundGrid.position.copy(pos);
+        this.groundGrid.visible = this.showGround;
+        this.scene.add(this.groundGrid);
+      }
+    }
+  }
+
+  _createCanvasTextSprite(text, color = '#00f0ff', bgColor = 'rgba(15, 23, 42, 0.88)', scaleFactor = 1.0) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 80;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(4, 4, 312, 72, 12);
+    else ctx.rect(4, 4, 312, 72);
+    ctx.fill();
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 160, 40);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.minFilter = THREE.LinearFilter;
+    const spriteMat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(spriteMat);
+    sprite.scale.set(2.4 * scaleFactor, 0.60 * scaleFactor, 1.0);
+    return sprite;
+  }
+
+  _disposeGroup(group) {
+    if (!group) return;
+    group.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+        else {
+          if (obj.material.map) obj.material.map.dispose();
+          obj.material.dispose();
+        }
+      }
+    });
+  }
+
   setOption(key, visible) {
     if (key === 'axes') {
       this.showAxes = visible;
@@ -203,51 +279,113 @@ class Wing3DViewer {
     if (!this.initialized) return;
 
     if (domainBox && Array.isArray(domainBox.min) && Array.isArray(domainBox.max)) {
-      if (this.domainHelper) { this.scene.remove(this.domainHelper); this.domainHelper = null; }
+      if (this.domainHelper) {
+        this._disposeGroup(this.domainHelper);
+        this.scene.remove(this.domainHelper);
+        this.domainHelper = null;
+      }
       if (this.symPlaneMesh) {
         this.scene.remove(this.symPlaneMesh);
-        this.symPlaneMesh.geometry?.dispose();
-        this.symPlaneMesh.material?.dispose();
         this.symPlaneMesh = null;
       }
-      this.domainBox = new THREE.Box3(
-        new THREE.Vector3(domainBox.min[0], domainBox.min[1], domainBox.min[2]),
-        new THREE.Vector3(domainBox.max[0], domainBox.max[1], domainBox.max[2])
+
+      const minVec = new THREE.Vector3(domainBox.min[0], domainBox.min[1], domainBox.min[2]);
+      const maxVec = new THREE.Vector3(domainBox.max[0], domainBox.max[1], domainBox.max[2]);
+      this.domainBox = new THREE.Box3(minVec, maxVec);
+      const size = new THREE.Vector3().subVectors(maxVec, minVec);
+      const center = new THREE.Vector3().addVectors(minVec, maxVec).multiplyScalar(0.5);
+      const maxDim = Math.max(size.x, size.y, size.z, 1.0);
+      const badgeScale = Math.min(1.45, Math.max(0.65, maxDim / 8.5));
+
+      // RapidFOAM-style Wind Tunnel Domain Assembly
+      const domGroup = new THREE.Group();
+
+      // 1. Vibrant Neon Cyan Domain Wireframe Cage
+      domGroup.add(new THREE.Box3Helper(this.domainBox, 0x00f0ff));
+
+      // 2. Corner Accent Spheres (8 vertices)
+      const spR = Math.max(0.055, Math.min(size.x, size.y, size.z) * 0.022);
+      const spGeo = new THREE.SphereGeometry(spR, 10, 10);
+      const spMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const corners = [
+        [minVec.x, minVec.y, minVec.z], [maxVec.x, minVec.y, minVec.z],
+        [minVec.x, maxVec.y, minVec.z], [maxVec.x, maxVec.y, minVec.z],
+        [minVec.x, minVec.y, maxVec.z], [maxVec.x, minVec.y, maxVec.z],
+        [minVec.x, maxVec.y, maxVec.z], [maxVec.x, maxVec.y, maxVec.z],
+      ];
+      for (const [cx, cy, cz] of corners) {
+        const sp = new THREE.Mesh(spGeo, spMat);
+        sp.position.set(cx, cy, cz);
+        domGroup.add(sp);
+      }
+
+      // 3. Translucent Wind Tunnel Enclosure Volume
+      const volMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(size.x, size.y, size.z),
+        new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })
       );
-      this.domainHelper = new THREE.Box3Helper(this.domainBox, 0x3b82f6);
-      this.domainHelper.visible = this.showDomain;
+      volMesh.position.copy(center);
+      domGroup.add(volMesh);
+
+      // 4. Inlet Face (+Z) & INLET ➔ Sprite Badge (flow along -Z)
+      const inletPos = new THREE.Vector3(center.x, center.y, maxVec.z);
+      const inletMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(size.x, size.y),
+        new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+      );
+      inletMesh.position.copy(inletPos);
+      domGroup.add(inletMesh);
+      const inletBadge = this._createCanvasTextSprite('INLET  ➔', '#00f0ff', 'rgba(15, 23, 42, 0.9)', badgeScale);
+      inletBadge.position.set(inletPos.x, inletPos.y, inletPos.z + 0.18);
+      domGroup.add(inletBadge);
+
+      // 5. Outlet Face (-Z) & ➔ OUTLET Sprite Badge
+      const outletPos = new THREE.Vector3(center.x, center.y, minVec.z);
+      const outletMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(size.x, size.y),
+        new THREE.MeshBasicMaterial({ color: 0xea580c, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+      );
+      outletMesh.position.copy(outletPos);
+      domGroup.add(outletMesh);
+      const outletBadge = this._createCanvasTextSprite('➔  OUTLET', '#f97316', 'rgba(30, 20, 15, 0.9)', badgeScale);
+      outletBadge.position.set(outletPos.x, outletPos.y, outletPos.z - 0.18);
+      domGroup.add(outletBadge);
+
+      // 6. Dark Floor Sheet inside Domain
+      const floorMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(size.x, size.z),
+        new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+      );
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.position.set(center.x, minVec.y, center.z);
+      domGroup.add(floorMesh);
+
+      // 7. Symmetry Plane (X = symmetryPlane) + SYMMETRY Sprite Badge
+      const symX = typeof symmetryPlane === 'number' ? symmetryPlane : minVec.x;
+      const symMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(size.z, size.y),
+        new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+      );
+      symMesh.rotation.y = Math.PI / 2;
+      symMesh.position.set(symX, center.y, center.z);
+      domGroup.add(symMesh);
+
+      const symBadge = this._createCanvasTextSprite(`SYMMETRY (${symX}m)`, '#38bdf8', 'rgba(15, 23, 42, 0.85)', badgeScale * 0.9);
+      symBadge.position.set(symX, maxVec.y - Math.min(0.45, size.y * 0.18), center.z);
+      domGroup.add(symBadge);
+
+      domGroup.visible = this.showDomain;
+      this.domainHelper = domGroup;
       this.scene.add(this.domainHelper);
 
-      // Translucent symmetry plane on x = symmetryPlane (default 0)
-      const symX = typeof symmetryPlane === 'number' ? symmetryPlane : domainBox.min[0];
-      const dy = Math.max(domainBox.max[1] - domainBox.min[1], 0.1);
-      const dz = Math.max(domainBox.max[2] - domainBox.min[2], 0.1);
-      const planeGeom = new THREE.PlaneGeometry(dz, dy);
-      const planeMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.06,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      this.symPlaneMesh = new THREE.Mesh(planeGeom, planeMat);
-      this.symPlaneMesh.rotation.y = Math.PI / 2;
-      this.symPlaneMesh.position.set(symX, 0.5 * (domainBox.min[1] + domainBox.max[1]), 0.5 * (domainBox.min[2] + domainBox.max[2]));
-      this.symPlaneMesh.visible = this.showDomain;
-      this.scene.add(this.symPlaneMesh);
-
+      // Align infinite ground grid flush with domain floor
       if (this.groundGrid) {
-        const cx = 0.5 * (domainBox.min[0] + domainBox.max[0]);
-        const cz = 0.5 * (domainBox.min[2] + domainBox.max[2]);
-        const gy = (groundMode === 'moving' || groundMode === 'stationary' || groundMode === 'fixed')
-          ? domainBox.min[1]
-          : domainBox.min[1];
-        this.groundGrid.position.set(cx, gy, cz);
+        this.groundGrid.position.set(center.x, minVec.y, center.z);
       }
       if (this.flowArrow && this.modelBox) {
         const mc = new THREE.Vector3();
         this.modelBox.getCenter(mc);
-        this.flowArrow.position.set(mc.x, mc.y, Math.min(domainBox.max[2] - 0.3, this.modelBox.max.z + 0.8));
+        this.flowArrow.position.set(mc.x, mc.y, Math.min(maxVec.z - 0.3, this.modelBox.max.z + 0.8));
       }
     }
 

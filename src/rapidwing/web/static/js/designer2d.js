@@ -129,18 +129,24 @@ function renderWing2DSVG(svgEl, preview) {
     </marker>
   </defs>`);
 
+  const isLight = document.body.classList.contains('light-theme');
+  const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
+  const rulesTextColor = isLight ? '#b45309' : '#fbbf24';
+  const keepoutTextColor = isLight ? '#b91c1c' : '#fca5a5';
+  const gapColor = isLight ? '#b45309' : '#fde047';
+
   const step = 0.10;
   for (let z = Math.floor(viewZMin / step) * step; z <= viewZMax + 1e-6; z += step) {
     const gx = sx(z);
     if (gx >= pad * 0.4 && gx <= W - pad * 0.4) {
-      parts.push(`<line x1="${gx.toFixed(1)}" y1="${pad*0.5}" x2="${gx.toFixed(1)}" y2="${H-pad*0.5}" stroke="rgba(148,163,184,0.08)" stroke-width="1"/>`);
+      parts.push(`<line x1="${gx.toFixed(1)}" y1="${pad*0.5}" x2="${gx.toFixed(1)}" y2="${H-pad*0.5}" stroke="${gridStroke}" stroke-width="1"/>`);
       parts.push(`<text x="${gx.toFixed(1)}" y="${H-14}" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${z.toFixed(2)}m</text>`);
     }
   }
   for (let y = Math.floor(viewYMin / step) * step; y <= viewYMax + 1e-6; y += step) {
     const gy = sy(y);
     if (gy >= pad * 0.4 && gy <= H - pad * 0.4) {
-      parts.push(`<line x1="${pad*0.5}" y1="${gy.toFixed(1)}" x2="${W-pad*0.5}" y2="${gy.toFixed(1)}" stroke="rgba(148,163,184,0.08)" stroke-width="1"/>`);
+      parts.push(`<line x1="${pad*0.5}" y1="${gy.toFixed(1)}" x2="${W-pad*0.5}" y2="${gy.toFixed(1)}" stroke="${gridStroke}" stroke-width="1"/>`);
       parts.push(`<text x="10" y="${(gy+3).toFixed(1)}" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${y.toFixed(2)}m</text>`);
     }
   }
@@ -148,7 +154,7 @@ function renderWing2DSVG(svgEl, preview) {
   if (preview.wing_type === 'front') {
     const gy0 = sy(0.0);
     parts.push(`<line x1="${pad*0.5}" y1="${gy0.toFixed(1)}" x2="${W-pad*0.5}" y2="${gy0.toFixed(1)}" stroke="#10b981" stroke-width="2"/>`);
-    parts.push(`<text x="${W-pad}" y="${(gy0-6).toFixed(1)}" text-anchor="end" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="10">MOVING GROUND (y = 0.000 m)</text>`);
+    parts.push(`<text x="${W-pad}" y="${(gy0-6).toFixed(1)}" text-anchor="end" fill="#059669" font-family="JetBrains Mono, monospace" font-size="10">MOVING GROUND (y = 0.000 m)</text>`);
   }
 
   if (preview.endplate_zy && preview.endplate_zy.length >= 3) {
@@ -158,14 +164,14 @@ function renderWing2DSVG(svgEl, preview) {
 
   const rx = sx(rb.max[2]), ry = sy(rb.max[1]);
   const rw = sx(rb.min[2]) - rx, rh = sy(rb.min[1]) - ry;
-  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="#f59e0b" stroke-dasharray="6,4" stroke-width="1.4"/>`);
-  parts.push(`<text x="${(rx+6).toFixed(1)}" y="${(ry-6).toFixed(1)}" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="10">FSAE RULES BOX (${((rb.max[2]-rb.min[2])*1000).toFixed(0)} × ${((rb.max[1]-rb.min[1])*1000).toFixed(0)} mm)</text>`);
+  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" fill="none" stroke="#d97706" stroke-dasharray="6,4" stroke-width="1.4"/>`);
+  parts.push(`<text x="${(rx+6).toFixed(1)}" y="${(ry-6).toFixed(1)}" fill="${rulesTextColor}" font-family="JetBrains Mono, monospace" font-size="10">FSAE RULES BOX (${((rb.max[2]-rb.min[2])*1000).toFixed(0)} × ${((rb.max[1]-rb.min[1])*1000).toFixed(0)} mm)</text>`);
 
   (preview.keepout_boxes || []).forEach((kb, idx) => {
     const kx = sx(kb.max[2]), ky = sy(kb.max[1]);
     const kw = sx(kb.min[2]) - kx, kh = sy(kb.min[1]) - ky;
     parts.push(`<rect x="${kx.toFixed(1)}" y="${ky.toFixed(1)}" width="${kw.toFixed(1)}" height="${kh.toFixed(1)}" fill="url(#keepout-hatch)" stroke="#ef4444" stroke-width="1.2"/>`);
-    parts.push(`<text x="${(kx+4).toFixed(1)}" y="${(ky+13).toFixed(1)}" fill="#fca5a5" font-family="JetBrains Mono, monospace" font-size="9.5">KEEP-OUT ${idx+1}</text>`);
+    parts.push(`<text x="${(kx+4).toFixed(1)}" y="${(ky+13).toFixed(1)}" fill="${keepoutTextColor}" font-family="JetBrains Mono, monospace" font-size="9.5">KEEP-OUT ${idx+1}</text>`);
   });
 
   const violatedText = (preview.violations || []).map(v => v.message).join(' ');
@@ -183,18 +189,20 @@ function renderWing2DSVG(svgEl, preview) {
     const mz = 0.5 * (el.le_zy[0] + el.te_zy[0]);
     const my = 0.5 * (el.le_zy[1] + el.te_zy[1]);
     const chordMm = (el.chord * 1000).toFixed(0);
-    const labelY = Math.min(sy(el.le_zy[1]), sy(el.te_zy[1]), sy(my)) - 14;
-    parts.push(`<text x="${sx(mz).toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">${el.name} · ${chordMm}mm · ${el.aoa_deg.toFixed(1)}°</text>`);
+    const labelOffset = idx === 1 ? 26 : 16;
+    const labelY = Math.min(sy(el.le_zy[1]), sy(el.te_zy[1]), sy(my)) - labelOffset;
+    const labelX = sx(mz) + (idx === 1 ? -28 : 0);
+    parts.push(`<text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" fill="${stroke}" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">${el.name} · ${chordMm}mm · ${el.aoa_deg.toFixed(1)}°</text>`);
 
     if (el.slot_arrow) {
       const a = el.slot_arrow.from_zy, b = el.slot_arrow.to_zy;
       const ax = sx(a[0]), ay = sy(a[1]), bx = sx(b[0]), by = sy(b[1]);
-      parts.push(`<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="#fde047" stroke-width="1.8"/>`);
-      parts.push(`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.5" fill="#fde047"/>`);
-      parts.push(`<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="2.5" fill="#fde047"/>`);
+      parts.push(`<line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="${gapColor}" stroke-width="1.8"/>`);
+      parts.push(`<circle cx="${ax.toFixed(1)}" cy="${ay.toFixed(1)}" r="2.5" fill="${gapColor}"/>`);
+      parts.push(`<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="2.5" fill="${gapColor}"/>`);
       const ovTxt = el.slot_overlap_mm != null ? ` / ov ${el.slot_overlap_mm.toFixed(1)}` : '';
       const gapTextY = Math.max(ay, by) + 15;
-      parts.push(`<text x="${((ax+bx)/2 + 4).toFixed(1)}" y="${gapTextY.toFixed(1)}" fill="#fde047" font-family="JetBrains Mono, monospace" font-size="9.5">gap ${el.slot_arrow.gap_mm.toFixed(1)}${ovTxt}mm</text>`);
+      parts.push(`<text x="${((ax+bx)/2 + 4).toFixed(1)}" y="${gapTextY.toFixed(1)}" fill="${gapColor}" font-family="JetBrains Mono, monospace" font-size="9.5">gap ${el.slot_arrow.gap_mm.toFixed(1)}${ovTxt}mm</text>`);
     }
 
     if (el.overlap_seg && Math.abs(el.overlap_seg.overlap_mm) >= 0.5) {

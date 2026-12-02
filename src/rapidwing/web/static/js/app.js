@@ -64,7 +64,12 @@ function debounce(fn, ms) {
 function switchTab(tabId) {
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === tabId));
-  if (tabId === 'tab-cfd') {
+  if (tabId === 'tab-designer') {
+    if (!document.querySelector('#tab-designer .builder-subtab.active')) {
+      document.querySelector('#tab-designer .builder-subtab')?.classList.add('active');
+      document.getElementById('bpane-elements')?.classList.add('active');
+    }
+  } else if (tabId === 'tab-cfd') {
     if (state.cfdSetup) state.cfdSetup.onTabActivated();
   } else if (tabId === 'tab-pareto') {
     refreshRunsList();
@@ -408,6 +413,9 @@ async function loadSelectedRun() {
     const q = new URLSearchParams({ name: run.name, kind: run.kind, source: run.source });
     const data = await api(`/api/runs/detail?${q.toString()}`);
     state.pareto.setRunData(data);
+    if (typeof studioUX !== 'undefined') {
+      studioUX.updateHpcTicker({ runData: data, slurmJobs: state.lastSlurmJobs });
+    }
   } catch (err) {
     toast(`Failed to load run: ${err.message}`, 'err');
   }
@@ -582,6 +590,10 @@ async function refreshSlurmQueue() {
   try {
     const data = await api('/api/cluster/queue');
     const jobs = data.jobs || [];
+    state.lastSlurmJobs = jobs;
+    if (typeof studioUX !== 'undefined') {
+      studioUX.updateHpcTicker({ runData: state.pareto?.runData, slurmJobs: jobs });
+    }
     sumEl.textContent = `${jobs.length} active job(s) on cluster`;
     if (kpiSlurm) kpiSlurm.textContent = String(jobs.length);
     if (kpiSlurmSub) kpiSlurmSub.textContent = jobs.length ? 'Running / Queued' : 'Queue Idle';
@@ -918,16 +930,20 @@ async function syncClusterStatus() {
     state.sshConnected = Boolean(st.connected);
     const dot = document.getElementById('cluster-dot');
     const lbl = document.getElementById('cluster-label');
+    const badge = document.getElementById('cluster-badge');
     const disc = document.getElementById('btn-ssh-disconnect');
     const syncBtn = document.getElementById('btn-json-sync-hpc');
     if (syncBtn) syncBtn.disabled = !state.sshConnected;
     if (st.connected) {
       dot.className = 'status-dot connected';
-      lbl.textContent = `${st.username}@${st.host}`;
+      const shortHost = String(st.host || 'HPC').split('.')[0];
+      lbl.textContent = shortHost;
+      if (badge) badge.title = `Connected: ${st.username}@${st.host}`;
       disc.style.display = 'inline-flex';
     } else {
       dot.className = 'status-dot disconnected';
-      lbl.textContent = 'Disconnected';
+      lbl.textContent = 'Offline';
+      if (badge) badge.title = 'Not connected to HPC cluster';
       disc.style.display = 'none';
     }
   } catch (_) {}
@@ -961,6 +977,7 @@ async function initStudio() {
     onOpenJson: () => toggleJsonDrawer(),
   });
   state.cfdSetup.bind();
+  if (typeof studioUX !== 'undefined') studioUX.init();
 
   // Tab bindings
   document.querySelectorAll('.nav-tab').forEach(btn => {
@@ -1047,10 +1064,10 @@ async function initStudio() {
       clearInterval(state.liveSyncTimer);
       state.liveSyncTimer = null;
       dot.classList.remove('active');
-      txt.textContent = 'Live Sync: Off';
+      txt.textContent = 'Live';
     } else {
       dot.classList.add('active');
-      txt.textContent = 'Live Sync (5s)';
+      txt.textContent = 'Live 5s';
       state.liveSyncTimer = setInterval(() => {
         if (document.getElementById('tab-pareto').classList.contains('active')) {
           loadSelectedRun();
@@ -1381,16 +1398,20 @@ async function initStudio() {
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       saveJsonFromEditor({ closeAfter: false });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      jsonTa.blur();
+      jsonDrawer.classList.remove('open');
     }
   });
 
-  document.addEventListener('keydown', (e) => {
+  window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       jsonDrawer.classList.remove('open');
       sshModal.classList.remove('open');
       document.getElementById('log-modal').classList.remove('open');
     }
-  });
+  }, true);
 
   document.getElementById('btn-ssh-connect').addEventListener('click', async () => {
     const errEl = document.getElementById('ssh-error');

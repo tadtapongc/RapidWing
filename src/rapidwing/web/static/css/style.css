@@ -53,11 +53,25 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-/* Custom sleek engineering scrollbars */
+/* Custom sleek engineering scrollbars (standard + WebKit) */
+* { scrollbar-width: thin; scrollbar-color: var(--border-default) transparent; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+
+:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 
 html, body {
   height: 100%;
@@ -74,7 +88,79 @@ html, body {
 body.dark-theme {
   display: flex;
   flex-direction: column;
+  color-scheme: dark;
 }
+
+/* ============================================================
+   Light / Design-Report Theme (1-click toggle for FSAE reports)
+   ============================================================ */
+body.light-theme {
+  display: flex;
+  flex-direction: column;
+  color-scheme: light;
+  --bg-canvas: #eef2f7;
+  --bg-surface: #ffffff;
+  --bg-surface-raised: #f8fafc;
+  --bg-surface-hover: #f1f5f9;
+  --bg-surface-active: #e2e8f0;
+  --bg-input: #ffffff;
+  --bg-input-focus: #f8fafc;
+
+  --border-subtle: #e2e8f0;
+  --border-default: #cbd5e1;
+  --border-hover: #94a3b8;
+  --border-focus: #2563eb;
+
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-subtle: rgba(37, 99, 235, 0.11);
+  --accent-cyan: #0284c7;
+  --accent-success: #059669;
+  --accent-success-subtle: rgba(5, 150, 105, 0.12);
+  --accent-warning: #d97706;
+  --accent-warning-subtle: rgba(217, 119, 6, 0.12);
+  --accent-danger: #dc2626;
+  --accent-danger-subtle: rgba(220, 38, 38, 0.12);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-tertiary: #64748b;
+}
+
+body.light-theme .viewport-stage,
+body.light-theme #svg-2d-canvas {
+  background: #ffffff;
+}
+
+body.light-theme .glass-pill,
+body.light-theme .viewport-badge-bottom,
+body.light-theme .viewer-axes-legend {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: var(--text-primary);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+
+body.light-theme .json-code-area,
+body.light-theme .drawer-body,
+body.light-theme #json-editor-textarea,
+body.light-theme pre.log-box {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+body.light-theme .kpi-card.highlight {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.09), rgba(2, 132, 199, 0.04));
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+body.light-theme .cfd-plan-alerts {
+  background: #f8fafc;
+}
+
+body.light-theme .cfd-alert-line.ok { color: #059669; }
+body.light-theme .cfd-alert-line.warn { color: #b45309; }
+body.light-theme .cfd-alert-line.err { color: #dc2626; }
 
 /* ============================================================
    Top Navigation Bar (matches RapidFOAM Studio 46px chrome)
@@ -156,14 +242,14 @@ body.dark-theme {
 .nav-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 5px 10px;
+  padding: 5px 8px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all var(--transition-fast);
@@ -178,7 +264,7 @@ body.dark-theme {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
-.nav-actions { display: flex; align-items: center; gap: 10px; }
+.nav-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
 .cluster-badge {
   display: inline-flex;
@@ -191,6 +277,19 @@ body.dark-theme {
   font-size: 11px;
   font-family: var(--font-mono);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cluster-btn {
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.cluster-btn:hover {
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
 }
 
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
@@ -203,13 +302,21 @@ body.dark-theme {
 .main-container {
   flex: 1;
   overflow: hidden;
-  padding: 10px 12px;
+  padding: 0;
   display: flex;
   position: relative;
 }
 
 .tab-pane { display: none; flex: 1; min-height: 0; }
-.tab-pane.active { display: flex; flex-direction: column; gap: 10px; }
+.tab-pane.active { display: flex; flex-direction: column; gap: 0; }
+
+/* Flush edge-to-edge CAD grid on Tab 1 (Designer) & Tab 2 (CFD Setup) */
+#tab-launcher.active,
+#tab-pareto.active,
+#tab-compare.active {
+  padding: 10px 12px;
+  gap: 10px;
+}
 
 .split-layout {
   display: grid;
@@ -237,6 +344,11 @@ body.dark-theme {
   min-height: 0;
   overflow: hidden;
   position: relative;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
+body.light-theme .panel {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .panel.maximized {
@@ -346,7 +458,7 @@ body.dark-theme {
 .seg-btn.active { background: var(--accent-primary-subtle); color: #60a5fa; font-weight: 600; }
 
 input[type="text"], input[type="number"], input[type="password"], select {
-  background: var(--bg-input);
+  background-color: var(--bg-input);
   border: 1px solid var(--border-default);
   color: var(--text-primary);
   border-radius: var(--radius-sm);
@@ -362,9 +474,14 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  padding-right: 10px;
 }
 
-input:focus, select:focus { border-color: var(--border-focus); background: var(--bg-input-focus); }
+.mono, .kpi-val, .cfd-plan-kpi-val, table.data-table td, input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+input:focus, select:focus { border-color: var(--border-focus); background-color: var(--bg-input-focus); }
 
 /* ============================================================
    Glassmorphic 2D / 3D Viewport & Part Manager (RapidFOAM Parity)
@@ -742,8 +859,8 @@ table.data-table tr:hover td { background: var(--bg-surface-hover); }
   right: 0;
   bottom: 0;
   height: calc(100vh - var(--header-height, 46px));
-  width: 480px;
-  max-width: 56vw;
+  width: min(520px, 100vw);
+  max-width: 100vw;
   background: var(--bg-surface);
   border-left: 1px solid var(--border-default);
   display: flex;
@@ -892,35 +1009,39 @@ pre.log-box {
 /* ============================================================
    Redesigned Wing Builder (Tab 1 Sub-Tabs, Element Cards, Checklist)
    ============================================================ */
+/* RapidFOAM-style Sleek Underline Sub-Tabs */
 .builder-subtabs {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 3px;
-  padding: 6px 10px;
-  background: var(--bg-surface-raised);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 14px;
+  background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+  overflow-x: auto;
 }
 
 .builder-subtab {
   background: transparent;
-  border: 1px solid transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
   color: var(--text-secondary);
-  padding: 5px 4px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  font-weight: 600;
+  padding: 8px 2px;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: color var(--transition-fast), border-color var(--transition-fast);
   text-align: center;
   white-space: nowrap;
 }
 
-.builder-subtab:hover { color: var(--text-primary); background: rgba(255,255,255,0.03); }
+.builder-subtab:hover { color: var(--text-primary); }
 .builder-subtab.active {
-  background: var(--accent-primary-subtle);
-  color: #60a5fa;
-  border-color: rgba(59, 130, 246, 0.45);
+  background: transparent;
+  color: var(--accent-primary);
+  border-bottom-color: var(--accent-primary);
+  font-weight: 600;
 }
 
 .builder-pane { display: none; flex-direction: column; gap: 10px; }
@@ -1272,18 +1393,23 @@ pre.log-box {
 /* ============================================================
    Tab 2: CFD Setup (RapidFOAM Integration)
    ============================================================ */
+/* RapidFOAM-style 4-Column Fidelity Cards */
 .fidelity-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 1260px) {
+  .fidelity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .fidelity-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 11px;
+  gap: 4px;
+  padding: 10px 10px;
   background: var(--bg-surface-raised);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -1292,14 +1418,14 @@ pre.log-box {
 }
 
 .fidelity-card:hover {
-  border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
 }
 
 .fidelity-card.selected {
   border-color: var(--accent-primary);
   background: var(--accent-primary-subtle);
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.4);
 }
 
 .fidelity-card input[type="radio"] {
@@ -1308,23 +1434,28 @@ pre.log-box {
 
 .fidelity-card-title {
   font-family: var(--font-brand);
-  font-weight: 600;
-  font-size: 12.5px;
+  font-weight: 700;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
   color: var(--text-primary);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .fidelity-card-meta {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
+  font-weight: 500;
   color: var(--accent-cyan);
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .fidelity-card-desc {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
   line-height: 1.35;
 }
@@ -1450,5 +1581,325 @@ pre.log-box {
   font-size: 10.5px;
   color: var(--text-secondary);
   pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+
+/* ============================================================
+   Phase A: Pro Workbench UX (Split Resizer, HPC Ticker, Cmd+K)
+   ============================================================ */
+.split-layout.has-resizer {
+  grid-template-columns: var(--split-left, 60%) 5px minmax(360px, 1fr);
+  gap: 0;
+  height: 100%;
+  width: 100%;
+}
+
+.split-layout.has-resizer > .panel {
+  border-radius: 0;
+  border-top: none;
+  border-bottom: none;
+  box-shadow: none;
+}
+
+.split-layout.has-resizer > .panel:first-child {
+  border-left: none;
+}
+
+.split-layout.has-resizer > .panel:last-child {
+  border-right: none;
+}
+
+.split-layout.inspector-collapsed {
+  grid-template-columns: 1fr 0px 0px !important;
+}
+
+.split-layout.inspector-collapsed > .split-resizer,
+.split-layout.inspector-collapsed > .panel:last-child {
+  display: none !important;
+}
+
+.split-resizer {
+  width: 5px;
+  background: var(--bg-canvas);
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  user-select: none;
+  z-index: 15;
+}
+
+.split-resizer::after {
+  content: '';
+  width: 1px;
+  height: 100%;
+  background: var(--border-subtle);
+  transition: background var(--transition-fast), width var(--transition-fast);
+}
+
+.split-resizer:hover::after,
+.split-resizer.dragging::after {
+  background: var(--accent-cyan);
+  width: 2px;
+}
+
+.btn-restore-inspector {
+  display: none;
+}
+
+.split-layout.inspector-collapsed .btn-restore-inspector {
+  display: inline-flex;
+}
+
+.nav-hpc-ticker {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--accent-primary-subtle);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 999px;
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+  max-width: 195px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.nav-hpc-ticker.visible { display: inline-flex; }
+.nav-hpc-ticker:hover {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: var(--accent-cyan);
+}
+
+.nav-hpc-ticker .pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-success);
+  box-shadow: 0 0 8px var(--accent-success);
+  animation: pulse-glow 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.btn-cmdk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.btn-cmdk:hover {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
+}
+
+.btn-cmdk kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-surface-raised);
+  border: 1px solid var(--border-default);
+  color: var(--text-tertiary);
+}
+
+.btn-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.btn-theme-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
+}
+
+/* Command Palette Modal */
+.cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 15, 0.65);
   backdrop-filter: blur(4px);
+  z-index: 300;
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+}
+
+.cmdk-backdrop.open { display: flex; }
+
+.cmdk-dialog {
+  width: min(560px, 92vw);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cmdk-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cmdk-input {
+  flex: 1;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-family: var(--font-sans);
+}
+
+.cmdk-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmdk-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.cmdk-item:hover,
+.cmdk-item.active {
+  background: var(--accent-primary-subtle);
+  color: var(--accent-cyan);
+}
+
+.cmdk-item-cat {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface-raised);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+}
+
+.cmdk-footer {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface-raised);
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+}
+
+/* ============================================================
+   Phase B: Parallel Coordinates Plot (PCP) with Axis Brushing
+   ============================================================ */
+#pcp-panel,
+#tab-pareto > .panel {
+  flex-shrink: 0;
+}
+
+.pcp-stage {
+  width: 100%;
+  height: 248px;
+  min-height: 248px;
+  position: relative;
+  user-select: none;
+}
+
+.pcp-stage svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pcp-axis-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--text-secondary);
+  text-anchor: middle;
+}
+
+.pcp-tick-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  fill: var(--text-tertiary);
+  text-anchor: middle;
+}
+
+.pcp-brush-rect {
+  fill: rgba(56, 189, 248, 0.22);
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  rx: 3;
+}
+
+.pcp-axis-hit {
+  fill: transparent;
+  cursor: ns-resize;
+}
+
+.pcp-line {
+  fill: none;
+  cursor: pointer;
+  transition: opacity 0.1s ease;
+}
+
+@media (max-width: 1620px) {
+  .brand-sub, .brand-divider { display: none; }
+}
+
+#trial-forces-subtitle,
+#trial-residuals-subtitle {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

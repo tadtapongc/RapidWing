@@ -56,7 +56,19 @@
     </nav>
 
     <div class="nav-actions">
-      <div class="cluster-badge" id="cluster-badge">
+      <button class="nav-hpc-ticker" id="nav-hpc-ticker" title="Active optimization run on HPC — click to inspect">
+        <span class="pulse-dot"></span>
+        <span id="nav-hpc-ticker-text"></span>
+      </button>
+      <button class="btn-cmdk" id="btn-open-cmdk" title="Quick Command Palette (Ctrl+K)">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <kbd>^K</kbd>
+      </button>
+      <button class="btn-theme-toggle" id="btn-theme-toggle" title="Toggle Dark / Light Report Theme" aria-label="Toggle theme">
+        <svg id="icon-theme-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        <svg id="icon-theme-moon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <div class="cluster-badge" id="cluster-badge" title="HPC Cluster SSH Status">
         <span class="status-dot disconnected" id="cluster-dot"></span>
         <span id="cluster-label">Disconnected</span>
       </div>
@@ -70,7 +82,7 @@
   <main class="main-container">
     <!-- ==================== TAB 1: WING DESIGNER ==================== -->
     <section class="tab-pane active" id="tab-designer">
-      <div class="split-layout">
+      <div class="split-layout has-resizer" id="split-designer">
         <!-- Left: 2D SVG + 3D Three.js Viewport -->
         <div class="panel" id="designer-viewport-panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
@@ -87,9 +99,10 @@
               </div>
             </div>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
-              <select id="designer-station-select" style="display:none; padding:3px 6px; font-size:11px; max-width:130px;"></select>
+              <select id="designer-station-select" style="display:none; padding:3px 8px; font-size:11px; height:26px; max-width:165px;"></select>
               <button class="btn btn-ghost btn-xs" id="btn-reset-view" title="Reset 2D pan/zoom or 3D camera">Reset</button>
               <button class="btn btn-secondary btn-xs" id="btn-toggle-expand" title="Maximize viewport">Expand</button>
+              <button class="btn btn-secondary btn-xs btn-restore-inspector" data-restore-split="split-designer" title="Show Wing Builder Inspector">Show Builder</button>
             </div>
           </div>
 
@@ -154,6 +167,8 @@
           </div>
         </div>
 
+        <div class="split-resizer" data-split="split-designer" title="Drag to resize viewport / inspector"></div>
+
         <!-- Right: Standard Visual Wing Builder -->
         <div class="panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
@@ -162,9 +177,10 @@
               <span class="unsaved-pill" id="unsaved-pill" title="You have unsaved edits to this wing">Unsaved</span>
             </div>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
-              <select id="study-preset-select" style="max-width:148px; padding:4px 6px; font-size:11px;"></select>
+              <select id="study-preset-select" style="max-width:195px; padding:4px 8px; font-size:11px;"></select>
               <button class="btn btn-primary btn-xs" id="btn-quick-save-study" title="Save current wing configuration to active study file">Save</button>
               <button class="btn btn-secondary btn-xs" id="btn-open-json-editor" title="Toggle Realtime Study JSON Drawer">JSON</button>
+              <button class="btn btn-ghost btn-xs" data-collapse-split="split-designer" title="Collapse Inspector Panel">&raquo;</button>
             </div>
           </div>
 
@@ -417,7 +433,7 @@
                   </div>
                 </div>
                 <p class="field-hint" style="margin-top:6px;">
-                  Automatically updates optimization bounds in Tab 2 to match any added/removed elements.
+                  Automatically updates optimization bounds in Optimization (Tab 3) to match any added/removed elements.
                 </p>
               </div>
 
@@ -459,7 +475,7 @@
 
     <!-- ==================== TAB 2: CFD SETUP (RAPIDFOAM) ==================== -->
     <section class="tab-pane" id="tab-cfd">
-      <div class="split-layout">
+      <div class="split-layout has-resizer" id="split-cfd">
         <!-- Left: 3D Wind Tunnel, Wake Boxes & Live RapidFOAM Mesh Plan -->
         <div class="panel" id="cfd-viewport-panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
@@ -470,12 +486,13 @@
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
               <button class="btn btn-xs" id="btn-cfd-refresh-plan" title="Recompute RapidFOAM mesh & layer plan">Refresh Plan</button>
               <button class="btn btn-ghost btn-xs" id="btn-cfd-recenter" title="Recenter 3D camera">Recenter</button>
+              <button class="btn btn-secondary btn-xs btn-restore-inspector" data-restore-split="split-cfd" title="Show CFD Config Panel">Show Config</button>
             </div>
           </div>
 
           <div class="viewport-stage" style="min-height:320px;">
             <div class="viewport-overlay-top" id="cfd-3d-overlay" style="display:flex;">
-              <div class="view-toggles">
+              <div class="glass-pill">
                 <label title="Coordinate axes"><input type="checkbox" id="cfd-chk-axes" checked> Axes</label>
                 <label title="Wind tunnel domain box & symmetry plane"><input type="checkbox" id="cfd-chk-domain" checked> <span class="cfd-legend-dot" style="background:#3b82f6;"></span>Domain</label>
                 <label title="Near & Far wake refinement boxes"><input type="checkbox" id="cfd-chk-wake" checked> <span class="cfd-legend-dot" style="background:#10b981;"></span>Wake</label>
@@ -483,17 +500,14 @@
                 <label title="Freestream flow vector (-Z)"><input type="checkbox" id="cfd-chk-flow" checked> Flow</label>
                 <label title="Center of Rotation (CofR)"><input type="checkbox" id="cfd-chk-cofr" checked> <span class="cfd-legend-dot" style="background:#f97316;"></span>CofR</label>
               </div>
-              <div class="toolbar-row">
-                <div class="seg-group">
-                  <button class="seg-btn active" id="btn-cfd-fit-domain">Domain</button>
-                  <button class="seg-btn" id="btn-cfd-fit-model">Wing</button>
-                </div>
-                <div class="seg-group">
-                  <button class="seg-btn" data-cfd-cam="iso">Iso</button>
-                  <button class="seg-btn" data-cfd-cam="side">Side</button>
-                  <button class="seg-btn" data-cfd-cam="top">Top</button>
-                  <button class="seg-btn" data-cfd-cam="front">Front</button>
-                </div>
+              <div class="glass-pill">
+                <button class="btn-vtool active" id="btn-cfd-fit-domain">Domain</button>
+                <button class="btn-vtool" id="btn-cfd-fit-model">Wing</button>
+                <div class="view-tool-divider"></div>
+                <button class="btn-vtool" data-cfd-cam="iso">Iso</button>
+                <button class="btn-vtool" data-cfd-cam="side">Side</button>
+                <button class="btn-vtool" data-cfd-cam="top">Top</button>
+                <button class="btn-vtool" data-cfd-cam="front">Front</button>
               </div>
             </div>
             <div id="cfd-viewer-3d" style="width:100%; height:100%; min-height:320px;"></div>
@@ -538,6 +552,8 @@
           </div>
         </div>
 
+        <div class="split-resizer" data-split="split-cfd" title="Drag to resize viewport / config"></div>
+
         <!-- Right: Full RapidFOAM Configuration (5 Sub-Tabs) -->
         <div class="panel">
           <div class="panel-header">
@@ -545,6 +561,7 @@
             <div class="toolbar-row">
               <button class="btn btn-secondary btn-xs" id="btn-cfd-open-json">JSON Code</button>
               <button class="btn btn-primary btn-xs" id="btn-cfd-save-study">Save Study</button>
+              <button class="btn btn-ghost btn-xs" data-collapse-split="split-cfd" title="Collapse Config Panel">&raquo;</button>
             </div>
           </div>
 
@@ -911,7 +928,7 @@
                 <div class="form-field"><label>Mem / Core</label><input type="text" id="cfd-slurm-mem" placeholder="2G"></div>
                 <div class="form-field" style="grid-column:span 2;"><label>Exclude Nodes</label><input type="text" id="cfd-slurm-exclude" placeholder="cpu-dx360m4-[01-02]"></div>
               </div>
-              <div class="mini-grid-2" style="margin-top:4px;">
+              <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">
                 <div class="form-field"><label>OpenFOAM bashrc</label><input type="text" id="cfd-slurm-source" placeholder="$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc"></div>
                 <div class="form-field"><label>Modules (comma-sep)</label><input type="text" id="cfd-slurm-modules" placeholder="GCC/11.3.0, OpenMPI/4.1.4-GCC-11.3.0"></div>
               </div>
@@ -989,7 +1006,7 @@
                 <div class="form-field">
                   <label>Execution Mode</label>
                   <select id="opt-mode">
-                    <option value="remote_detached" selected>Detached on HPC (Overnight — Recommended)</option>
+                    <option value="remote_detached" selected>Detached on HPC (Recommended)</option>
                     <option value="local_ssh">Local Workstation BoTorch &rarr; SSH SLURM</option>
                     <option value="local_run">Local Machine Only</option>
                   </select>
@@ -1083,33 +1100,31 @@
 
     <!-- ==================== TAB 3: PARETO & SWEEPS EXPLORER ==================== -->
     <section class="tab-pane" id="tab-pareto">
-      <!-- Sticky Top Telemetry & Quick Trial Switcher Bar -->
+      <!-- Sticky Single-Row Telemetry & Quick Trial Switcher Bar -->
       <div class="panel telemetry-sticky-bar">
-        <div class="panel-header">
-          <div class="toolbar-row">
-            <h3>Run Explorer</h3>
-            <select id="run-selector" style="min-width:210px; max-width:260px;"></select>
-            <button class="btn btn-ghost btn-xs" id="btn-refresh-runs">Refresh</button>
+        <div class="panel-header" style="flex-wrap:nowrap; gap:10px;">
+          <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0; gap:6px;">
+            <select id="run-selector" style="min-width:190px; max-width:255px;"></select>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-runs" title="Refresh runs list">&#x21BB;</button>
             <button class="btn btn-xs" id="btn-toggle-live-sync" title="Auto-refresh run & SLURM queue every 5s">
               <span class="live-dot" id="live-sync-dot"></span>
-              <span id="live-sync-text">Live Sync: Off</span>
+              <span id="live-sync-text">Live</span>
             </button>
-            <button class="btn btn-secondary btn-xs" id="btn-export-run-csv">Export CSV</button>
             <div class="seg-group">
               <button class="seg-btn active" id="btn-chart-pareto">Pareto</button>
-              <button class="seg-btn" id="btn-chart-sweep">1D Sweep</button>
+              <button class="seg-btn" id="btn-chart-sweep">Sweep</button>
             </div>
+            <button class="btn btn-secondary btn-xs" id="btn-export-run-csv" title="Download all trials as CSV">CSV</button>
+            <button class="btn btn-primary btn-xs" id="btn-export-aero-report" title="Generate printable FSAE Aero Design Report (HTML/PDF)">Report</button>
           </div>
-          <div class="toolbar-row">
-            <span class="muted" title="Switch inspected trial (or use Left/Right arrow keys)">Trial:</span>
+          <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0; gap:5px;">
             <button class="btn btn-xs" id="btn-trial-prev" title="Previous trial (←)">&lsaquo;</button>
-            <select id="trial-quick-select" style="min-width:170px; max-width:230px; padding:3px 7px; font-size:11px;"></select>
+            <select id="trial-quick-select" style="min-width:155px; max-width:205px; padding:3px 7px; font-size:11px;"></select>
             <button class="btn btn-xs" id="btn-trial-next" title="Next trial (→)">&rsaquo;</button>
             <button class="btn btn-xs btn-secondary" id="btn-trial-best-j" title="Jump to Best Lap-Time J winner">Best J</button>
-            <span class="muted" style="margin-left:4px;" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance"><strong class="mono">k</strong>:</span>
-            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:82px;">
-            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:24px;">2.0</span>
-            <span class="badge badge-valid" id="lap-winner-badge">Best J: --</span>
+            <span class="muted" style="margin-left:4px;" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance"><strong class="mono">k</strong></span>
+            <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:68px;">
+            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:22px; font-size:11.5px;">2.0</span>
           </div>
         </div>
       </div>
@@ -1193,6 +1208,25 @@
         </div>
       </div>
 
+      <!-- SECTION 1.5: Interactive Parallel Coordinates Plot (Design Space Brushing) -->
+      <div class="panel" id="pcp-panel">
+        <div class="panel-header" style="flex-wrap:nowrap;">
+          <div class="toolbar-row" style="gap:8px;">
+            <h3>Design Space Parallel Coordinates</h3>
+            <span class="muted">Drag vertically on any axis to brush &amp; cross-filter Pareto / Trials</span>
+          </div>
+          <div class="toolbar-row" style="flex-shrink:0;">
+            <span class="badge badge-info" id="pcp-match-badge">All trials</span>
+            <button class="btn btn-ghost btn-xs" id="btn-pcp-clear" style="display:none;">Clear Brushes</button>
+          </div>
+        </div>
+        <div class="panel-body" style="padding:8px 12px;">
+          <div class="pcp-stage" id="pcp-stage">
+            <svg id="pcp-svg"></svg>
+          </div>
+        </div>
+      </div>
+
       <!-- SECTION 2: 2x2 Full-Size Telemetry Charts Grid (mirrors RapidFOAM .charts-grid) -->
       <div class="telemetry-charts-grid">
         <!-- Card 1: Per-Element Downforce Split -->
@@ -1208,18 +1242,21 @@
           </div>
         </div>
 
-        <!-- Card 2: Parameter Sensitivity & Hypervolume -->
+        <!-- Card 2: Signed Sensitivity Tornado / 1D Scatter / Hypervolume -->
         <div class="panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
             <div class="toolbar-row" style="gap:6px; flex-wrap:nowrap;">
               <div class="seg-group" id="analysis-mode-group">
-                <button class="seg-btn active" data-amode="sensitivity">Sensitivity</button>
-                <button class="seg-btn" data-amode="hv">Hypervolume</button>
+                <button class="seg-btn active" data-amode="tornado" title="Signed Pearson correlation tornado (+ green / - red)">Tornado</button>
+                <button class="seg-btn" data-amode="sensitivity" title="1D parameter scatter vs objective">Scatter</button>
+                <button class="seg-btn" data-amode="hv" title="2D Hypervolume convergence">HV</button>
               </div>
-              <select id="sens-param-select" style="padding:3px 10px 3px 7px; font-size:11px; min-width:135px;"></select>
+              <select id="sens-param-select" style="padding:3px 10px 3px 7px; font-size:11px; min-width:125px;"></select>
             </div>
             <div class="seg-group" id="sens-metric-group">
-              <button class="seg-btn active" data-smetric="downforce_N">DF</button>
+              <button class="seg-btn active" data-smetric="lap_time_J">J</button>
+              <button class="seg-btn" data-smetric="downforce_N">DF</button>
+              <button class="seg-btn" data-smetric="drag_N">Drag</button>
               <button class="seg-btn" data-smetric="ld_ratio">L/D</button>
             </div>
           </div>
@@ -1525,7 +1562,7 @@
     <div class="drawer-header">
       <div class="toolbar-row" style="gap:6px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
         <h4>Realtime JSON</h4>
-        <span class="badge badge-info" id="json-active-file-badge" style="max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">rear_wing_3elem.json</span>
+        <span class="badge badge-info" id="json-active-file-badge" style="max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">rear_wing_3elem.json</span>
       </div>
       <div class="drawer-actions">
         <button class="btn btn-ghost btn-xs" id="btn-json-copy" title="Copy JSON to clipboard">Copy</button>
@@ -1567,6 +1604,22 @@
     </div>
   </aside>
 
+  <!-- Command Palette Modal (Ctrl+K) -->
+  <div class="cmdk-backdrop" id="cmdk-modal" role="dialog" aria-modal="true" aria-label="Quick Command Palette">
+    <div class="cmdk-dialog">
+      <div class="cmdk-input-wrap">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-tertiary);"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" class="cmdk-input" id="cmdk-input" placeholder="Jump to tab, study, trial (#20), or action (theme, report, JSON)..." autocomplete="off">
+        <span class="muted mono" style="font-size:10px;">ESC</span>
+      </div>
+      <div class="cmdk-list" id="cmdk-list"></div>
+      <div class="cmdk-footer">
+        <span>↑↓ Navigate · ↵ Run · ESC Close</span>
+        <span>RapidWing Studio Command Palette</span>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-container"></div>
 
   <script src="js/designer2d.js"></script>
@@ -1576,6 +1629,7 @@
   <script src="js/wing_builder.js"></script>
   <script src="js/cfd_setup.js"></script>
   <script src="js/archive.js"></script>
+  <script src="js/studio_ux.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

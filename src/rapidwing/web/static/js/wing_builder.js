@@ -677,7 +677,7 @@ class WingBuilderUI {
       card.style.cssText = 'padding:7px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-input);';
       card.innerHTML = `
         <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
-          <span class="mono" style="font-size:11px; color:#fca5a5;">Keep-Out #${idx + 1} (mm)</span>
+          <span class="mono" style="font-size:11px; color:var(--accent-danger); font-weight:600;">Keep-Out #${idx + 1} (mm)</span>
           <button class="btn btn-danger btn-xs" data-del="1">&times;</button>
         </div>
         <div class="mini-grid-3">
@@ -763,12 +763,13 @@ class WingBuilderUI {
 
   // -------------------- STATIC EVENT BINDINGS --------------------
   _bindStaticControls() {
-    // Sub-tab switcher
-    document.querySelectorAll('.builder-subtab').forEach(btn => {
+    // Sub-tab switcher (scoped strictly to Tab 1 #tab-designer)
+    document.querySelectorAll('#tab-designer .builder-subtab').forEach(btn => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.bpane;
-        document.querySelectorAll('.builder-subtab').forEach(b => b.classList.toggle('active', b === btn));
-        document.querySelectorAll('.builder-pane').forEach(p => p.classList.toggle('active', p.id === target));
+        if (!target) return;
+        document.querySelectorAll('#tab-designer .builder-subtab').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('#tab-designer .builder-pane').forEach(p => p.classList.toggle('active', p.id === target));
       });
     });
 

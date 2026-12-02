@@ -112,7 +112,7 @@ function renderRunsArchiveTable() {
   if (badge) badge.textContent = `${filtered.length} run${filtered.length === 1 ? '' : 's'}`;
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No runs match this filter. Launch a 1D Sweep or Optimization in Tab 2, or connect Cluster SSH to browse HPC runs.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No runs match this filter. Launch a 1D Sweep or Optimization in Optimization (Tab 3), or connect Cluster SSH to browse HPC runs.</td></tr>`;
     return;
   }
 

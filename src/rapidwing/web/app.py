@@ -35,6 +35,14 @@ def create_app() -> FastAPI:
     application.include_router(_cluster_router.router)
     application.include_router(_runs_router.router)
 
+    @application.middleware("http")
+    async def _no_stale_static_cache(request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.endswith((".html", ".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     static_dir = Path(__file__).parent / "static"
     if static_dir.is_dir():
         application.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
