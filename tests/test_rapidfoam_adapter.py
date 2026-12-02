@@ -34,9 +34,11 @@ def test_build_rapidfoam_config_contract() -> None:
 
     assert cfg["fidelity"] == "fast"
     assert cfg["symmetry_plane"] == 0.0
-    assert cfg["domain_box"] == "auto"
+    # "auto" resolves deterministically from design.rules_box (0..0.5, 0.5..1.2, -0.5..0.25)
+    assert cfg["domain_box"]["min"] == pytest.approx([0.0, -1.6, -5.0])
+    assert cfg["domain_box"]["max"] == pytest.approx([2.0, 3.3, 2.5])
     assert cfg["solver"]["reconstruct"] == "none"
-    assert cfg["mesh_params"]["base_cell_size"] == "auto"
+    assert cfg["mesh_params"]["base_cell_size"] == pytest.approx(0.0375)
     assert cfg["mesh_params"]["auto_gap"] is True
     assert cfg["mesh_params"]["auto_size"] is True
     assert cfg["mesh_params"]["auto_feature_angle"] is True
@@ -50,6 +52,20 @@ def test_build_rapidfoam_config_contract() -> None:
     assert cfg["layers"]["max_stack_m"] == pytest.approx(0.25 * min_gap)
     assert cfg["layers"]["n_layers"] == 4
     assert cfg["layers"]["expansion_ratio"] == pytest.approx(1.15)
+
+
+def test_auto_domain_and_base_cell_constant_across_trials() -> None:
+    """Two different wing trials in the same study must share identical domain & base_cell_size."""
+    study = StudyConfig.from_json(STUDY_PATH)
+    d_small = study.build_design({"flap1.chord": 0.14, "flap2.chord": 0.12, "flap2.angle_deg": 42.0})
+    d_large = study.build_design({"flap1.chord": 0.24, "flap2.chord": 0.20, "flap2.angle_deg": 62.0, "gurney.height_mm": 12.0})
+
+    cfg_a = build_rapidfoam_config(d_small, study.cfd, fidelity="fast", reconstruct="none")
+    cfg_b = build_rapidfoam_config(d_large, study.cfd, fidelity="fast", reconstruct="none")
+
+    assert cfg_a["domain_box"] == cfg_b["domain_box"]
+    assert cfg_a["mesh_params"]["base_cell_size"] == cfg_b["mesh_params"]["base_cell_size"]
+    assert cfg_a["force_refs"]["CofR"] == cfg_b["force_refs"]["CofR"]
 
 
 @pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")

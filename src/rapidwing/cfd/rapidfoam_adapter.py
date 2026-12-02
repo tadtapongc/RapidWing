@@ -9,6 +9,70 @@ from typing import Any, Mapping
 from rapidwing.schema import CfdConfig, WingDesign
 
 
+_FIDELITY_PADDING: dict[str, tuple[float, float, float, float]] = {
+    # (upstream, downstream, lateral, top/bottom) matching RapidFOAM compute_domain_box
+    "fast": (3.0, 6.0, 3.0, 3.0),
+    "standard": (4.0, 8.0, 4.0, 4.0),
+    "fine": (5.0, 10.0, 5.0, 5.0),
+}
+
+_FIDELITY_CELLS_PER_LENGTH: dict[str, float] = {
+    "fast": 20.0,
+    "standard": 30.0,
+    "fine": 37.5,
+}
+
+
+def resolve_study_domain_box(
+    design: WingDesign,
+    *,
+    ground_mode: str,
+    fidelity: str = "fast",
+) -> dict[str, list[float]]:
+    """Derive a study-constant domain box from ``design.rules_box``.
+
+    Locking ``"auto"`` domain sizing to ``rules_box`` instead of each trial's
+    individual STL bounds guarantees identical tunnel blockage and background
+    grid alignment across every trial in an optimization study while still
+    adapting automatically to any wing geometry/scale.
+    """
+    rb = design.rules_box
+    up_fac, down_fac, lat_fac, top_fac = _FIDELITY_PADDING.get(fidelity, _FIDELITY_PADDING["standard"])
+    ex = max(float(rb.max[0]) - float(rb.min[0]), 0.1)
+    ey = max(float(rb.max[1]) - float(rb.min[1]), 0.1)
+    ez = max(float(rb.max[2]) - float(rb.min[2]), 0.1)
+
+    has_ground = ground_mode == "moving"
+    min_x = 0.0
+    max_x = round(float(rb.max[0]) + lat_fac * max(0.1, float(rb.max[0]) - min_x), 4)
+    min_y = 0.0 if has_ground else round(float(rb.min[1]) - top_fac * ey, 4)
+    max_y = round(float(rb.max[1]) + top_fac * ey, 4)
+    # Flow is along -z: downstream is -z, upstream is +z
+    min_z = round(float(rb.min[2]) - down_fac * ez, 4)
+    max_z = round(float(rb.max[2]) + up_fac * ez, 4)
+    return {
+        "min": [min_x, min_y, min_z],
+        "max": [max_x, max_y, max_z],
+    }
+
+
+def resolve_study_base_cell_size(
+    design: WingDesign,
+    *,
+    fidelity: str = "fast",
+) -> float:
+    """Derive a study-constant ``base_cell_size`` from ``design.rules_box``."""
+    rb = design.rules_box
+    max_extent = max(
+        float(rb.max[0]) - float(rb.min[0]),
+        float(rb.max[1]) - float(rb.min[1]),
+        float(rb.max[2]) - float(rb.min[2]),
+        0.1,
+    )
+    cpl = _FIDELITY_CELLS_PER_LENGTH.get(fidelity, _FIDELITY_CELLS_PER_LENGTH["standard"])
+    return round(max_extent / cpl, 4)
+
+
 def build_rapidfoam_config(
     design: WingDesign,
     cfd_cfg: CfdConfig,
@@ -26,8 +90,8 @@ def build_rapidfoam_config(
     mesh_params = copy.deepcopy(cfd_cfg.mesh_params)
     if cfd_cfg.base_cell_size is not None:
         mesh_params["base_cell_size"] = float(cfd_cfg.base_cell_size)
-    else:
-        mesh_params.setdefault("base_cell_size", "auto")
+    elif mesh_params.get("base_cell_size") in (None, "auto"):
+        mesh_params["base_cell_size"] = resolve_study_base_cell_size(design, fidelity=resolved_fidelity)
     mesh_params.setdefault("auto_gap", True)
     mesh_params.setdefault("auto_size", True)
     mesh_params.setdefault("auto_feature_angle", True)
@@ -59,13 +123,19 @@ def build_rapidfoam_config(
             round(0.5 * (rb.min[2] + rb.max[2]), 4),
         ]
 
+    domain_box_dict = (
+        cfd_cfg.domain_box.to_dict()
+        if cfd_cfg.domain_box is not None
+        else resolve_study_domain_box(design, ground_mode=ground_mode, fidelity=resolved_fidelity)
+    )
+
     slurm_cfg = copy.deepcopy(cfd_cfg.slurm)
 
     cfg: dict[str, Any] = {
         "case_name": case_name or design.name,
         "fidelity": resolved_fidelity,
         "symmetry_plane": 0.0,
-        "domain_box": cfd_cfg.domain_box.to_dict() if cfd_cfg.domain_box is not None else "auto",
+        "domain_box": domain_box_dict,
         "flow": {
             "velocity": float(cfd_cfg.velocity),
             "direction": "-z",

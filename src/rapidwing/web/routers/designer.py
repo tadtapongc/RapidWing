@@ -23,7 +23,7 @@ from rapidwing.cad.stl_builder import (
     export_combined_stl,
     export_wing_stls,
 )
-from rapidwing.cfd.rapidfoam_adapter import generate_case
+from rapidwing.cfd.rapidfoam_adapter import generate_case, resolve_study_domain_box
 from rapidwing.geometry.airfoil import build_airfoil_curve, list_airfoils
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.multipoint import (
@@ -312,19 +312,15 @@ def upload_airfoil_dat(req: AirfoilUploadRequest) -> dict[str, Any]:
     }
 
 
-def _preview_domain_box(study: StudyConfig, geom: Any) -> dict[str, list[float]]:
+def _preview_domain_box(study: StudyConfig, design: WingDesign) -> dict[str, list[float]]:
     if study.cfd.domain_box is not None:
         return study.cfd.domain_box.to_dict()
-    rb = geom.rules_box
-    ex = max(rb.max[0] - rb.min[0], 0.2)
-    ey = max(rb.max[1] - rb.min[1], 0.2)
-    ez = max(rb.max[2] - rb.min[2], 0.2)
-    is_ground = study.cfd.ground_mode == "moving" or study.wing_type == "front"
-    y_min = 0.0 if is_ground else round(rb.min[1] - 3.0 * ey, 3)
-    return {
-        "min": [0.0, y_min, round(rb.min[2] - 6.0 * ez, 3)],
-        "max": [round(rb.max[0] + 3.0 * ex, 3), round(rb.max[1] + 3.0 * ey, 3), round(rb.max[2] + 3.0 * ez, 3)],
-    }
+    ground_mode = "moving" if design.wing_type == "front" else study.cfd.ground_mode
+    return resolve_study_domain_box(
+        design,
+        ground_mode=ground_mode,
+        fidelity=study.cfd.explore_fidelity,
+    )
 
 
 @router.post("/design/preview")
@@ -429,7 +425,7 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
         "rules_box": geom.rules_box.to_dict(),
         "keepout_boxes": [b.to_dict() for b in geom.keepout_boxes],
         "constraints": constraints.to_dict(),
-        "domain_box": _preview_domain_box(study, geom),
+        "domain_box": _preview_domain_box(study, design),
         "ground_mode": study.cfd.ground_mode,
         "endplate_zy": ep_zy,
         "footplate_box": geom.footplate_box.to_dict() if geom.footplate_box is not None else None,
@@ -469,7 +465,7 @@ def preview_stl_bundle(req: DesignPreviewRequest) -> dict[str, Any]:
     return {
         "design_hash": design.content_hash(),
         "elapsed_ms": round((time.perf_counter() - t0) * 1e3, 1),
-        "domain_box": _preview_domain_box(study, geom),
+        "domain_box": _preview_domain_box(study, design),
         "rules_box": geom.rules_box.to_dict(),
         "ground_mode": study.cfd.ground_mode,
         "parts": parts_out,
