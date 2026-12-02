@@ -470,7 +470,9 @@ class CfdConfig:
     force_refs: dict[str, Any] = field(
         default_factory=lambda: {"Aref": 1.0, "lRef": 1.0, "CofR": "auto"}
     )
+    domain_mode: Literal["rules_box", "stl", "custom"] = "rules_box"
     domain_box: Box3D | None = None
+    domain: dict[str, Any] = field(default_factory=dict)
     base_cell_size: float | None = None
     mesh_params: dict[str, Any] = field(
         default_factory=lambda: {
@@ -480,10 +482,16 @@ class CfdConfig:
             "max_surface_level": 6,
         }
     )
+    mesh_regions: dict[str, Any] = field(default_factory=dict)
     snap: dict[str, Any] = field(default_factory=lambda: {"multiRegionFeatureSnap": True})
     layers: dict[str, Any] = field(
         default_factory=lambda: {"n_layers": 4, "expansion_ratio": 1.15, "y_plus_target": 30}
     )
+    fluid: dict[str, Any] = field(default_factory=dict)
+    turbulence: dict[str, Any] = field(default_factory=dict)
+    solver: dict[str, Any] = field(default_factory=dict)
+    monitor: dict[str, Any] = field(default_factory=dict)
+    field_outputs: dict[str, Any] = field(default_factory=dict)
     n_procs: int = 16
     slurm: dict[str, Any] = field(
         default_factory=lambda: {
@@ -502,19 +510,28 @@ class CfdConfig:
             raw_gm = "moving" if data.get("ground", False) else "slip"
         raw_db = data.get("domain_box")
         parsed_db = Box3D.from_dict(raw_db) if isinstance(raw_db, dict) else None
+        raw_dm = data.get("domain_mode")
+        if raw_dm in ("rules_box", "stl", "custom"):
+            domain_mode = raw_dm
+        else:
+            domain_mode = "custom" if parsed_db is not None else "rules_box"
         raw_bc = data.get("base_cell_size")
         parsed_bc = None if raw_bc in (None, "auto", "") else float(raw_bc)
+        turb = dict(data.get("turbulence") or {})
+        raw_ti = data.get("turbulence_intensity", turb.get("intensity", 0.005))
         return cls(
             explore_fidelity=str(data.get("explore_fidelity", "fast")),
             verify_fidelity=str(data.get("verify_fidelity", "standard")),
             verify_top_k=int(data.get("verify_top_k", 5)),
             velocity=float(data.get("velocity", 20.0)),
             ground_mode=raw_gm,  # type: ignore[arg-type]
-            turbulence_intensity=float(data.get("turbulence_intensity", 0.005)),
+            turbulence_intensity=float(raw_ti),
             force_refs=dict(
                 data.get("force_refs", {"Aref": 1.0, "lRef": 1.0, "CofR": "auto"})
             ),
+            domain_mode=domain_mode,  # type: ignore[arg-type]
             domain_box=parsed_db,
+            domain=dict(data.get("domain") or {}),
             base_cell_size=parsed_bc,
             mesh_params=dict(
                 data.get(
@@ -522,14 +539,20 @@ class CfdConfig:
                     {"auto_gap": True, "auto_size": True, "auto_feature_angle": True, "max_surface_level": 6},
                 )
             ),
+            mesh_regions=dict(data.get("mesh_regions") or {}),
             snap=dict(data.get("snap", {"multiRegionFeatureSnap": True})),
             layers=dict(data.get("layers", {"n_layers": 4, "expansion_ratio": 1.15, "y_plus_target": 30})),
+            fluid=dict(data.get("fluid") or {}),
+            turbulence=turb,
+            solver=dict(data.get("solver") or {}),
+            monitor=dict(data.get("monitor") or {}),
+            field_outputs=dict(data.get("field_outputs") or {}),
             n_procs=int(data.get("n_procs", 16)),
             slurm=dict(data.get("slurm", {"exclude": "cpu-dx360m4-[01-02]"})),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "explore_fidelity": self.explore_fidelity,
             "verify_fidelity": self.verify_fidelity,
             "verify_top_k": self.verify_top_k,
@@ -545,6 +568,13 @@ class CfdConfig:
             "n_procs": self.n_procs,
             "slurm": dict(self.slurm),
         }
+        if self.domain_mode != "rules_box":
+            out["domain_mode"] = self.domain_mode
+        for key in ("domain", "mesh_regions", "fluid", "turbulence", "solver", "monitor", "field_outputs"):
+            val = getattr(self, key)
+            if val:
+                out[key] = dict(val)
+        return out
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,7 @@ def resolve_study_domain_box(
     *,
     ground_mode: str,
     fidelity: str = "fast",
+    domain_overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, list[float]]:
     """Derive a study-constant domain box from ``design.rules_box``.
 
@@ -38,14 +39,30 @@ def resolve_study_domain_box(
     """
     rb = design.rules_box
     up_fac, down_fac, lat_fac, top_fac = _FIDELITY_PADDING.get(fidelity, _FIDELITY_PADDING["standard"])
-    ex = max(float(rb.max[0]) - float(rb.min[0]), 0.1)
+    ov = domain_overrides or {}
+    if ov.get("upstream_factor") is not None:
+        up_fac = float(ov["upstream_factor"])
+    if ov.get("downstream_factor") is not None:
+        down_fac = float(ov["downstream_factor"])
+    if ov.get("lateral_factor") is not None:
+        lat_fac = float(ov["lateral_factor"])
+    if ov.get("top_factor") is not None:
+        top_fac = float(ov["top_factor"])
+    bottom_fac = float(ov["bottom_factor"]) if ov.get("bottom_factor") is not None else top_fac
+
     ey = max(float(rb.max[1]) - float(rb.min[1]), 0.1)
     ez = max(float(rb.max[2]) - float(rb.min[2]), 0.1)
 
-    has_ground = ground_mode == "moving"
-    min_x = 0.0
+    has_ground = ground_mode in ("moving", "fixed", "stationary")
+    sym_x = float(ov["symmetry_plane"]) if ov.get("symmetry_plane") is not None else 0.0
+    min_x = sym_x
     max_x = round(float(rb.max[0]) + lat_fac * max(0.1, float(rb.max[0]) - min_x), 4)
-    min_y = 0.0 if has_ground else round(float(rb.min[1]) - top_fac * ey, 4)
+    if ov.get("ground_plane") is not None:
+        min_y = round(float(ov["ground_plane"]), 4)
+    elif has_ground:
+        min_y = 0.0
+    else:
+        min_y = round(float(rb.min[1]) - bottom_fac * ey, 4)
     max_y = round(float(rb.max[1]) + top_fac * ey, 4)
     # Flow is along -z: downstream is -z, upstream is +z
     min_z = round(float(rb.min[2]) - down_fac * ez, 4)
@@ -60,6 +77,7 @@ def resolve_study_base_cell_size(
     design: WingDesign,
     *,
     fidelity: str = "fast",
+    cells_per_length: float | None = None,
 ) -> float:
     """Derive a study-constant ``base_cell_size`` from ``design.rules_box``."""
     rb = design.rules_box
@@ -69,7 +87,11 @@ def resolve_study_base_cell_size(
         float(rb.max[2]) - float(rb.min[2]),
         0.1,
     )
-    cpl = _FIDELITY_CELLS_PER_LENGTH.get(fidelity, _FIDELITY_CELLS_PER_LENGTH["standard"])
+    cpl = (
+        float(cells_per_length)
+        if cells_per_length is not None and float(cells_per_length) > 0
+        else _FIDELITY_CELLS_PER_LENGTH.get(fidelity, _FIDELITY_CELLS_PER_LENGTH["standard"])
+    )
     return round(max_extent / cpl, 4)
 
 
@@ -78,20 +100,35 @@ def build_rapidfoam_config(
     cfd_cfg: CfdConfig,
     *,
     fidelity: str | None = None,
-    reconstruct: str = "none",
+    reconstruct: str | None = "none",
     case_name: str | None = None,
 ) -> dict[str, Any]:
     """Build an in-memory RapidFOAM config dict matching ``rapidfoam.config.DEFAULT_CONFIG``."""
     resolved_fidelity = fidelity or cfd_cfg.explore_fidelity
     ground_mode = cfd_cfg.ground_mode
-    if design.wing_type == "front" and ground_mode != "moving":
+    if design.wing_type == "front" and ground_mode == "slip":
         ground_mode = "moving"
+    has_ground = ground_mode in ("moving", "fixed", "stationary")
+    rf_ground_mode = "stationary" if ground_mode == "fixed" else ground_mode
+
+    domain_ov = copy.deepcopy(cfd_cfg.domain) if cfd_cfg.domain else {}
+    domain_mode = cfd_cfg.domain_mode
+    if cfd_cfg.domain_box is not None and domain_mode != "stl":
+        domain_mode = "custom"
 
     mesh_params = copy.deepcopy(cfd_cfg.mesh_params)
+    explicit_cpl = mesh_params.get("cells_per_length")
     if cfd_cfg.base_cell_size is not None:
         mesh_params["base_cell_size"] = float(cfd_cfg.base_cell_size)
     elif mesh_params.get("base_cell_size") in (None, "auto"):
-        mesh_params["base_cell_size"] = resolve_study_base_cell_size(design, fidelity=resolved_fidelity)
+        if domain_mode == "stl":
+            mesh_params["base_cell_size"] = "auto"
+        else:
+            mesh_params["base_cell_size"] = resolve_study_base_cell_size(
+                design,
+                fidelity=resolved_fidelity,
+                cells_per_length=float(explicit_cpl) if explicit_cpl not in (None, "") else None,
+            )
     mesh_params.setdefault("auto_gap", True)
     mesh_params.setdefault("auto_size", True)
     mesh_params.setdefault("auto_feature_angle", True)
@@ -103,14 +140,16 @@ def build_rapidfoam_config(
     layers_cfg.setdefault("n_layers", 4)
     layers_cfg.setdefault("expansion_ratio", 1.15)
     layers_cfg.setdefault("y_plus_target", 30)
-    if ground_mode == "moving":
+    if has_ground:
         layers_cfg.setdefault("ground_layers", True)
 
     # Gap-safe prism stack cap: never let boundary layers from facing airfoil surfaces
     # collide inside tight multi-element slot gaps (<= 25% of min slot gap per wall).
     slot_gaps = [float(el.slot_gap) for el in design.elements[1:] if el.slot_gap is not None and el.slot_gap > 0]
-    if slot_gaps and "max_stack_m" not in layers_cfg:
+    if slot_gaps and layers_cfg.get("max_stack_m") in (None, "auto", ""):
         layers_cfg["max_stack_m"] = round(0.25 * min(slot_gaps), 6)
+    elif layers_cfg.get("max_stack_m") in ("auto", ""):
+        layers_cfg.pop("max_stack_m", None)
 
     force_refs = copy.deepcopy(cfd_cfg.force_refs)
     force_refs.setdefault("Aref", 1.0)
@@ -123,52 +162,99 @@ def build_rapidfoam_config(
             round(0.5 * (rb.min[2] + rb.max[2]), 4),
         ]
 
-    domain_box_dict = (
-        cfd_cfg.domain_box.to_dict()
-        if cfd_cfg.domain_box is not None
-        else resolve_study_domain_box(design, ground_mode=ground_mode, fidelity=resolved_fidelity)
-    )
+    if domain_mode == "custom" and cfd_cfg.domain_box is not None:
+        domain_box_val: Any = cfd_cfg.domain_box.to_dict()
+    elif domain_mode == "stl":
+        domain_box_val = "auto"
+    else:
+        domain_box_val = resolve_study_domain_box(
+            design,
+            ground_mode=ground_mode,
+            fidelity=resolved_fidelity,
+            domain_overrides=domain_ov,
+        )
+
+    turb_cfg: dict[str, Any] = {
+        "model": "kOmegaSST",
+        "intensity": float(cfd_cfg.turbulence_intensity),
+    }
+    if cfd_cfg.turbulence:
+        for k, v in cfd_cfg.turbulence.items():
+            if v not in (None, ""):
+                turb_cfg[k] = v
+
+    solver_cfg: dict[str, Any] = {}
+    if cfd_cfg.solver:
+        for k, v in cfd_cfg.solver.items():
+            if v not in (None, ""):
+                solver_cfg[k] = v
+    if reconstruct is not None:
+        solver_cfg.setdefault("reconstruct", reconstruct)
+    else:
+        solver_cfg.setdefault("reconstruct", "latest")
+
+    monitor_cfg: dict[str, Any] = {"fail_on_divergence": True}
+    if cfd_cfg.monitor:
+        for k, v in cfd_cfg.monitor.items():
+            if v not in (None, ""):
+                monitor_cfg[k] = v
+
+    field_outputs_cfg: dict[str, Any] = {
+        "wall_shear_stress": True,
+        "y_plus": True,
+    }
+    if cfd_cfg.field_outputs:
+        for k, v in cfd_cfg.field_outputs.items():
+            if v is not None:
+                field_outputs_cfg[k] = bool(v)
 
     slurm_cfg = copy.deepcopy(cfd_cfg.slurm)
 
+    sym_plane = float(domain_ov["symmetry_plane"]) if domain_ov.get("symmetry_plane") is not None else 0.0
     cfg: dict[str, Any] = {
         "case_name": case_name or design.name,
         "fidelity": resolved_fidelity,
-        "symmetry_plane": 0.0,
-        "domain_box": domain_box_dict,
+        "symmetry_plane": sym_plane,
+        "domain_box": domain_box_val,
         "flow": {
             "velocity": float(cfd_cfg.velocity),
             "direction": "-z",
-            "ground": ground_mode == "moving",
-            "ground_mode": ground_mode,
+            "ground": has_ground,
+            "ground_mode": rf_ground_mode,
         },
         "outputs": {
             "drag_axis": "-z",
             "downforce_axis": "-y",
         },
-        "turbulence": {
-            "model": "kOmegaSST",
-            "intensity": float(cfd_cfg.turbulence_intensity),
-        },
+        "turbulence": turb_cfg,
         "force_refs": force_refs,
         "mesh_params": mesh_params,
         "snap": snap_cfg,
         "parallel": {
             "n_procs": int(cfd_cfg.n_procs),
         },
-        "solver": {
-            "reconstruct": reconstruct,
-        },
-        "monitor": {
-            "fail_on_divergence": True,
-        },
-        "field_outputs": {
-            "wall_shear_stress": True,
-            "y_plus": True,
-        },
+        "solver": solver_cfg,
+        "monitor": monitor_cfg,
+        "field_outputs": field_outputs_cfg,
     }
-    if cfd_cfg.domain_box is None and ground_mode == "moving":
+    # Forward domain padding factors & ground plane/clearance overrides
+    padding_keys = ("upstream_factor", "downstream_factor", "lateral_factor", "top_factor", "bottom_factor")
+    padding_dict = {k: float(domain_ov[k]) for k in padding_keys if domain_ov.get(k) not in (None, "")}
+    if padding_dict:
+        cfg["domain"] = padding_dict
+    if domain_ov.get("ground_plane") not in (None, ""):
+        cfg["ground_plane"] = float(domain_ov["ground_plane"])
+    elif domain_mode != "custom" and has_ground:
         cfg["ground_plane"] = 0.0
+    if domain_ov.get("ground_clearance") not in (None, ""):
+        cfg["ground_clearance"] = float(domain_ov["ground_clearance"])
+
+    if cfd_cfg.fluid:
+        fluid_clean = {k: float(v) for k, v in cfd_cfg.fluid.items() if v not in (None, "")}
+        if fluid_clean:
+            cfg["fluid"] = fluid_clean
+    if cfd_cfg.mesh_regions:
+        cfg["mesh_regions"] = copy.deepcopy(cfd_cfg.mesh_regions)
     if layers_cfg:
         cfg["layers"] = layers_cfg
     if slurm_cfg:
@@ -218,3 +304,222 @@ def evaluate_rapidfoam_case(
     from rapidfoam.postproc.summary import evaluate_case
 
     return evaluate_case(case_dir, config_path=config_path)
+
+
+def preview_rapidfoam_plan(
+    design: WingDesign,
+    cfd_cfg: CfdConfig,
+    stl_paths: Mapping[str, Path | str],
+    *,
+    fidelity: str | None = None,
+    reconstruct: str | None = None,
+) -> dict[str, Any]:
+    """Compute RapidFOAM's full resolved mesh/layer/solver plan in memory (zero case writes)."""
+    from rapidfoam.config import effective_config, user_set, validate
+    from rapidfoam.core.faces import face_assignments
+    from rapidfoam.geometry.stl import EdgeStats, FeatureAngleStats, stl_analyze_full
+    from rapidfoam.meshing.domain import compute_domain_box
+    from rapidfoam.meshing.plan import apply_plan_to_cfg, build_mesh_plan
+    from rapidfoam.meshing.presets import FIDELITY_PRESETS, apply_fidelity_preset
+
+    raw_user = build_rapidfoam_config(
+        design,
+        cfd_cfg,
+        fidelity=fidelity,
+        reconstruct=reconstruct,
+    )
+    explicit_stls = {
+        (k.rsplit(".", 1)[0] if "." in k else k): Path(v)
+        for k, v in stl_paths.items()
+    }
+    raw_user["stl_files"] = [f"{stem}.stl" for stem in explicit_stls]
+
+    cfg = effective_config(raw_user)
+    proj_dir = next(iter(explicit_stls.values())).parent if explicit_stls else Path.cwd()
+    errors, warnings = validate(cfg, proj_dir, stl_paths=explicit_stls or None)
+
+    def _is_set(section: str, key: str) -> bool:
+        return user_set(raw_user, section, key)
+
+    stl_names = list(explicit_stls.keys())
+    cfg["stl_names"] = stl_names
+    cfg["domain_faces"] = face_assignments(cfg)
+
+    all_min = [float("inf")] * 3
+    all_max = [float("-inf")] * 3
+    edge_stats = EdgeStats()
+    angle_stats = FeatureAngleStats()
+    edge_stats_by_stem: dict[str, EdgeStats] = {}
+    extents_by_stem: dict[str, list[float]] = {}
+    tri_counts: dict[str, int] = {}
+
+    for stem, path in explicit_stls.items():
+        _solid, n_tri, bbox, stats, angles = stl_analyze_full(path)
+        tri_counts[stem] = int(n_tri)
+        edge_stats_by_stem[stem] = stats
+        edge_stats.merge(stats)
+        angle_stats.merge(angles)
+        smin, smax = bbox
+        extents_by_stem[stem] = [smax[i] - smin[i] for i in range(3)]
+        for i in range(3):
+            all_min[i] = min(all_min[i], smin[i])
+            all_max[i] = max(all_max[i], smax[i])
+
+    combined_bounds = (
+        (all_min[0], all_min[1], all_min[2]),
+        (all_max[0], all_max[1], all_max[2]),
+    )
+    if cfg.get("domain_box") in ("auto", None) or not isinstance(cfg.get("domain_box"), dict):
+        cfg["domain_box"] = compute_domain_box(cfg, combined_bounds)
+
+    apply_fidelity_preset(cfg, _is_set)
+    preset = FIDELITY_PRESETS.get(cfg.get("fidelity", "standard"), FIDELITY_PRESETS["standard"])
+    base_surface_level = list(cfg.get("mesh_params", {}).get("surface_level", preset["surface_level"]))
+    base_edge_level = int(cfg.get("mesh_params", {}).get("edge_level", preset["edge_level"]))
+
+    plan = build_mesh_plan(
+        cfg,
+        combined_bounds,
+        feature_stats=edge_stats,
+        angle_stats=angle_stats,
+        explicit_feature_angle=_is_set("feature_extract", "includedAngle"),
+        explicit_first_layer=_is_set("layers", "first_layer_thickness"),
+        explicit_min_thickness=_is_set("layers", "min_thickness"),
+        stl_names=stl_names,
+        per_surface_stats=edge_stats_by_stem,
+        per_surface_extents=extents_by_stem,
+        base_surface_level=base_surface_level,
+        base_edge_level=base_edge_level,
+    )
+    apply_plan_to_cfg(cfg, plan)
+
+    mp = cfg.get("mesh_params", {})
+    bc = mp.get("block_cells") or [0, 0, 0]
+    block_total = int(bc[0]) * int(bc[1]) * int(bc[2]) if len(bc) == 3 else 0
+    layer_overrides = mp.get("layer_overrides") or {}
+    default_n_layers = int((cfg.get("layers") or {}).get("n_layers", 4))
+    surface_levels_raw = mp.get("surface_levels") or {}
+    per_surface: list[dict[str, Any]] = []
+    for stem in stl_names:
+        info = surface_levels_raw.get(stem) or {}
+        per_surface.append(
+            {
+                "name": stem,
+                "triangles": tri_counts.get(stem, 0),
+                "surface_level": list(info.get("surface_level", mp.get("surface_level", [3, 5]))),
+                "edge_level": int(info.get("edge_level", mp.get("edge_level", 5))),
+                "n_layers": int(layer_overrides.get(stem, default_n_layers)),
+                "overridden": stem in (cfd_cfg.mesh_regions or {}),
+            }
+        )
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": list(errors),
+        "warnings": list(warnings),
+        "fidelity": cfg.get("fidelity", "fast"),
+        "geometry_bounds": {
+            "min": [round(v, 4) for v in all_min],
+            "max": [round(v, 4) for v in all_max],
+        },
+        "domain_box": cfg["domain_box"],
+        "ground_mode": cfg["flow"]["ground_mode"],
+        "ground_enabled": bool(cfg["flow"]["ground"]),
+        "symmetry_plane": float(cfg.get("symmetry_plane", 0.0)),
+        "force_refs": cfg.get("force_refs", {}),
+        "mesh_params": {
+            "base_cell_size": mp.get("base_cell_size"),
+            "surface_level": mp.get("surface_level"),
+            "edge_level": mp.get("edge_level"),
+            "block_cells": list(bc),
+            "block_cell_count": block_total,
+            "refinement_regions": list(mp.get("refinement_regions") or []),
+            "distance_levels": list(mp.get("distance_levels") or []),
+            "resolveFeatureAngle": mp.get("resolveFeatureAngle"),
+            "auto_gap": bool(mp.get("auto_gap", True)),
+            "auto_size": mp.get("auto_size"),
+            "grading_info": mp.get("grading_info"),
+        },
+        "per_surface": per_surface,
+        "layers": {
+            "n_layers": (cfg.get("layers") or {}).get("n_layers"),
+            "expansion_ratio": (cfg.get("layers") or {}).get("expansion_ratio"),
+            "y_plus_target": (cfg.get("layers") or {}).get("y_plus_target"),
+            "max_stack_m": (cfg.get("layers") or {}).get("max_stack_m"),
+            "two_pass": (cfg.get("layers") or {}).get("two_pass"),
+            "ground_layers": (cfg.get("layers") or {}).get("ground_layers"),
+            "ground_n_layers": (cfg.get("layers") or {}).get("ground_n_layers"),
+            "resolved": dict(plan.layer_spec.resolved),
+        },
+        "solver": dict(cfg.get("solver") or {}),
+        "monitor": dict(cfg.get("monitor") or {}),
+        "turbulence": dict(cfg.get("turbulence") or {}),
+        "fluid": dict(cfg.get("fluid") or {}),
+        "rapidfoam_config": raw_user,
+    }
+
+
+def generate_grid_study_cases(
+    design: WingDesign,
+    cfd_cfg: CfdConfig,
+    stl_paths: Mapping[str, Path | str],
+    out_root: str | Path,
+    *,
+    base_name: str,
+    base_preset: str = "standard",
+    levels: tuple[int, ...] = (20, 30, 45),
+    co_refine_surface: bool = False,
+) -> list[dict[str, Any]]:
+    """Generate a 3-mesh Richardson grid-independence study using RapidFOAM's planner."""
+    import json
+
+    from rapidfoam.casegen.builder import build_case_from_dict
+    from rapidfoam.meshing.presets import FIDELITY_PRESETS
+    from rapidfoam.postproc.gridstudy import configure_refinement_study
+
+    root = Path(out_root)
+    root.mkdir(parents=True, exist_ok=True)
+    cfg_base = build_rapidfoam_config(
+        design,
+        cfd_cfg,
+        fidelity=base_preset,
+        reconstruct=None,
+        case_name=base_name,
+    )
+    # Grid study varies cells_per_length; clear pinned base_cell_size so each rung scales cleanly
+    cfg_base.setdefault("mesh_params", {}).pop("base_cell_size", None)
+    base_cfg_path = root / f"{base_name}_base_config.json"
+    base_cfg_path.write_text(json.dumps(cfg_base, indent=2), encoding="utf-8")
+
+    preset_block = FIDELITY_PRESETS.get(base_preset, FIDELITY_PRESETS["standard"])
+    variants = configure_refinement_study(
+        base_cfg_path,
+        base_name=base_name,
+        levels=levels,
+        out_dir=root / "configs",
+        co_refine_surface=co_refine_surface,
+        preset=preset_block,
+    )
+
+    generated: list[dict[str, Any]] = []
+    for var in variants:
+        v_cfg_path = Path(var["config_path"])
+        v_cfg = json.loads(v_cfg_path.read_text(encoding="utf-8"))
+        v_name = str(var.get("case_name") or v_cfg.get("case_name") or v_cfg_path.stem)
+        case_dir = root / v_name
+        build_case_from_dict(
+            v_cfg,
+            project_dir=root,
+            stl_paths=stl_paths,
+            case_dir=case_dir,
+        )
+        generated.append(
+            {
+                "label": str(var.get("label", v_name)),
+                "case_name": v_name,
+                "cells_per_length": var.get("cells_per_length"),
+                "case_dir": str(case_dir),
+                "config_path": str(v_cfg_path),
+            }
+        )
+    return generated

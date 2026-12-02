@@ -25,6 +25,9 @@ class Wing3DViewer {
     this.partMeshes = new Map();
     this.rulesHelper = null;
     this.domainHelper = null;
+    this.wakeGroup = null;
+    this.cofrMarker = null;
+    this.symPlaneMesh = null;
     this.groundGrid = null;
     this.flowArrow = null;
     this.originAxes = null;
@@ -36,6 +39,8 @@ class Wing3DViewer {
     this.showAxes = true;
     this.showRules = true;
     this.showDomain = false;
+    this.showWake = false;
+    this.showCofR = false;
     this.showGround = true;
     this.showFlow = true;
     this.focusTarget = 'model'; // 'model' | 'domain'
@@ -76,6 +81,21 @@ class Wing3DViewer {
 
     this.wingGroup = new THREE.Group();
     this.scene.add(this.wingGroup);
+
+    this.wakeGroup = new THREE.Group();
+    this.wakeGroup.visible = this.showWake;
+    this.scene.add(this.wakeGroup);
+
+    this.cofrMarker = new THREE.Group();
+    const cofrSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.032, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xf97316 })
+    );
+    const cofrAxes = new THREE.AxesHelper(0.14);
+    this.cofrMarker.add(cofrSphere);
+    this.cofrMarker.add(cofrAxes);
+    this.cofrMarker.visible = false;
+    this.scene.add(this.cofrMarker);
 
     this.originAxes = new THREE.AxesHelper(0.35);
     this.originAxes.visible = this.showAxes;
@@ -162,12 +182,103 @@ class Wing3DViewer {
     } else if (key === 'domain') {
       this.showDomain = visible;
       if (this.domainHelper) this.domainHelper.visible = visible;
+      if (this.symPlaneMesh) this.symPlaneMesh.visible = visible;
+    } else if (key === 'wake') {
+      this.showWake = visible;
+      if (this.wakeGroup) this.wakeGroup.visible = visible;
+    } else if (key === 'cofr') {
+      this.showCofR = visible;
+      if (this.cofrMarker) this.cofrMarker.visible = visible && !!this.cofrMarker.userData.hasPos;
     } else if (key === 'ground') {
       this.showGround = visible;
       if (this.groundGrid) this.groundGrid.visible = visible;
     } else if (key === 'flow') {
       this.showFlow = visible;
       if (this.flowArrow) this.flowArrow.visible = visible;
+    }
+  }
+
+  setCfdOverlays({ domainBox, wakeBoxes, cofr, groundMode, symmetryPlane } = {}) {
+    this.init();
+    if (!this.initialized) return;
+
+    if (domainBox && Array.isArray(domainBox.min) && Array.isArray(domainBox.max)) {
+      if (this.domainHelper) { this.scene.remove(this.domainHelper); this.domainHelper = null; }
+      if (this.symPlaneMesh) {
+        this.scene.remove(this.symPlaneMesh);
+        this.symPlaneMesh.geometry?.dispose();
+        this.symPlaneMesh.material?.dispose();
+        this.symPlaneMesh = null;
+      }
+      this.domainBox = new THREE.Box3(
+        new THREE.Vector3(domainBox.min[0], domainBox.min[1], domainBox.min[2]),
+        new THREE.Vector3(domainBox.max[0], domainBox.max[1], domainBox.max[2])
+      );
+      this.domainHelper = new THREE.Box3Helper(this.domainBox, 0x3b82f6);
+      this.domainHelper.visible = this.showDomain;
+      this.scene.add(this.domainHelper);
+
+      // Translucent symmetry plane on x = symmetryPlane (default 0)
+      const symX = typeof symmetryPlane === 'number' ? symmetryPlane : domainBox.min[0];
+      const dy = Math.max(domainBox.max[1] - domainBox.min[1], 0.1);
+      const dz = Math.max(domainBox.max[2] - domainBox.min[2], 0.1);
+      const planeGeom = new THREE.PlaneGeometry(dz, dy);
+      const planeMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.06,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.symPlaneMesh = new THREE.Mesh(planeGeom, planeMat);
+      this.symPlaneMesh.rotation.y = Math.PI / 2;
+      this.symPlaneMesh.position.set(symX, 0.5 * (domainBox.min[1] + domainBox.max[1]), 0.5 * (domainBox.min[2] + domainBox.max[2]));
+      this.symPlaneMesh.visible = this.showDomain;
+      this.scene.add(this.symPlaneMesh);
+
+      if (this.groundGrid) {
+        const cx = 0.5 * (domainBox.min[0] + domainBox.max[0]);
+        const cz = 0.5 * (domainBox.min[2] + domainBox.max[2]);
+        const gy = (groundMode === 'moving' || groundMode === 'stationary' || groundMode === 'fixed')
+          ? domainBox.min[1]
+          : domainBox.min[1];
+        this.groundGrid.position.set(cx, gy, cz);
+      }
+      if (this.flowArrow && this.modelBox) {
+        const mc = new THREE.Vector3();
+        this.modelBox.getCenter(mc);
+        this.flowArrow.position.set(mc.x, mc.y, Math.min(domainBox.max[2] - 0.3, this.modelBox.max.z + 0.8));
+      }
+    }
+
+    if (this.wakeGroup) {
+      while (this.wakeGroup.children.length > 0) {
+        const ch = this.wakeGroup.children[0];
+        this.wakeGroup.remove(ch);
+      }
+      if (Array.isArray(wakeBoxes)) {
+        for (const wb of wakeBoxes) {
+          if (!wb || !Array.isArray(wb.min) || !Array.isArray(wb.max)) continue;
+          const b3 = new THREE.Box3(
+            new THREE.Vector3(wb.min[0], wb.min[1], wb.min[2]),
+            new THREE.Vector3(wb.max[0], wb.max[1], wb.max[2])
+          );
+          const color = String(wb.name || '').toLowerCase().includes('near') ? 0x10b981 : 0xa78bfa;
+          this.wakeGroup.add(new THREE.Box3Helper(b3, color));
+        }
+      }
+      this.wakeGroup.visible = this.showWake;
+    }
+
+    if (this.cofrMarker) {
+      if (Array.isArray(cofr) && cofr.length === 3 && cofr.every(v => typeof v === 'number' && Number.isFinite(v))) {
+        this.cofrMarker.position.set(cofr[0], cofr[1], cofr[2]);
+        this.cofrMarker.userData.hasPos = true;
+        this.cofrMarker.visible = this.showCofR;
+      } else {
+        this.cofrMarker.userData.hasPos = false;
+        this.cofrMarker.visible = false;
+      }
     }
   }
 

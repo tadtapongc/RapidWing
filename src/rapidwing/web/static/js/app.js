@@ -23,6 +23,7 @@ const state = {
   viewer3d: null,
   pareto: null,
   wingBuilder: null,
+  cfdSetup: null,
   liveSyncTimer: null,
 };
 
@@ -63,7 +64,9 @@ function debounce(fn, ms) {
 function switchTab(tabId) {
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === tabId));
-  if (tabId === 'tab-pareto') {
+  if (tabId === 'tab-cfd') {
+    if (state.cfdSetup) state.cfdSetup.onTabActivated();
+  } else if (tabId === 'tab-pareto') {
     refreshRunsList();
     refreshSlurmQueue();
   } else if (tabId === 'tab-compare') {
@@ -72,6 +75,7 @@ function switchTab(tabId) {
       refreshCompareView();
     }
   } else if (tabId === 'tab-launcher') {
+    if (state.cfdSetup) state.cfdSetup.updateLauncherSummaryPill();
     refreshStudioJobs();
   }
 }
@@ -96,6 +100,10 @@ function loadStudyPreset(studyFile) {
   if (state.wingBuilder) {
     state.wingBuilder.markDirty(false);
     state.wingBuilder.renderAll();
+  }
+  if (state.cfdSetup) {
+    state.cfdSetup.renderFromDraft();
+    if (state.cfdSetup.isTabActive()) state.cfdSetup.refreshPlan(true);
   }
   renderBoundsTable();
   renderSweepParamSelect();
@@ -821,6 +829,10 @@ function applyJsonFromDrawerLive(showToast = false) {
       state.wingBuilder.renderAll();
       state.wingBuilder.markDirty(true);
     }
+    if (state.cfdSetup) {
+      state.cfdSetup.renderFromDraft();
+      if (state.cfdSetup.isTabActive()) state.cfdSetup.refreshPlan(false);
+    }
     renderBoundsTable();
     renderSweepParamSelect();
     requestPreview();
@@ -929,6 +941,7 @@ async function initStudio() {
   state.wingBuilder = new WingBuilderUI(state, {
     onChange: (immediate) => {
       syncDraftToJsonDrawer();
+      if (state.cfdSetup) state.cfdSetup.updateLauncherSummaryPill();
       if (immediate) {
         renderBoundsTable();
         renderSweepParamSelect();
@@ -939,6 +952,15 @@ async function initStudio() {
     },
     onSave: (filename) => saveDraftStudy(filename),
   });
+  state.cfdSetup = new CfdSetupController(state, {
+    onMutate: () => {
+      if (state.wingBuilder) state.wingBuilder.markDirty(true);
+      syncDraftToJsonDrawer(false);
+    },
+    onSave: () => saveDraftStudy(),
+    onOpenJson: () => toggleJsonDrawer(),
+  });
+  state.cfdSetup.bind();
 
   // Tab bindings
   document.querySelectorAll('.nav-tab').forEach(btn => {

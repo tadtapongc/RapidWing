@@ -37,9 +37,13 @@
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
         <span>Wing Designer</span>
       </button>
+      <button class="nav-tab" data-tab="tab-cfd" role="tab">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+        <span>CFD Setup</span>
+      </button>
       <button class="nav-tab" data-tab="tab-launcher" role="tab">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
-        <span>Study &amp; Launcher</span>
+        <span>Optimization</span>
       </button>
       <button class="nav-tab" data-tab="tab-pareto" role="tab">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -453,7 +457,429 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 2: STUDY & LAUNCHER ==================== -->
+    <!-- ==================== TAB 2: CFD SETUP (RAPIDFOAM) ==================== -->
+    <section class="tab-pane" id="tab-cfd">
+      <div class="split-layout">
+        <!-- Left: 3D Wind Tunnel, Wake Boxes & Live RapidFOAM Mesh Plan -->
+        <div class="panel" id="cfd-viewport-panel">
+          <div class="panel-header" style="flex-wrap:nowrap;">
+            <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0;">
+              <h3>Wind Tunnel &amp; Mesh Plan</h3>
+              <span class="badge badge-info" id="cfd-plan-elapsed">-- ms</span>
+            </div>
+            <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
+              <button class="btn btn-xs" id="btn-cfd-refresh-plan" title="Recompute RapidFOAM mesh & layer plan">Refresh Plan</button>
+              <button class="btn btn-ghost btn-xs" id="btn-cfd-recenter" title="Recenter 3D camera">Recenter</button>
+            </div>
+          </div>
+
+          <div class="viewport-stage" style="min-height:320px;">
+            <div class="viewport-overlay-top" id="cfd-3d-overlay" style="display:flex;">
+              <div class="view-toggles">
+                <label title="Coordinate axes"><input type="checkbox" id="cfd-chk-axes" checked> Axes</label>
+                <label title="Wind tunnel domain box & symmetry plane"><input type="checkbox" id="cfd-chk-domain" checked> <span class="cfd-legend-dot" style="background:#3b82f6;"></span>Domain</label>
+                <label title="Near & Far wake refinement boxes"><input type="checkbox" id="cfd-chk-wake" checked> <span class="cfd-legend-dot" style="background:#10b981;"></span>Wake</label>
+                <label title="Ground reference plane"><input type="checkbox" id="cfd-chk-ground" checked> Ground</label>
+                <label title="Freestream flow vector (-Z)"><input type="checkbox" id="cfd-chk-flow" checked> Flow</label>
+                <label title="Center of Rotation (CofR)"><input type="checkbox" id="cfd-chk-cofr" checked> <span class="cfd-legend-dot" style="background:#f97316;"></span>CofR</label>
+              </div>
+              <div class="toolbar-row">
+                <div class="seg-group">
+                  <button class="seg-btn active" id="btn-cfd-fit-domain">Domain</button>
+                  <button class="seg-btn" id="btn-cfd-fit-model">Wing</button>
+                </div>
+                <div class="seg-group">
+                  <button class="seg-btn" data-cfd-cam="iso">Iso</button>
+                  <button class="seg-btn" data-cfd-cam="side">Side</button>
+                  <button class="seg-btn" data-cfd-cam="top">Top</button>
+                  <button class="seg-btn" data-cfd-cam="front">Front</button>
+                </div>
+              </div>
+            </div>
+            <div id="cfd-viewer-3d" style="width:100%; height:100%; min-height:320px;"></div>
+            <div class="viewport-badge-bottom mono" id="cfd-domain-dims-badge">Domain: --</div>
+          </div>
+
+          <!-- Live RapidFOAM Mesh & Layer Plan KPIs -->
+          <div class="cfd-plan-strip">
+            <div class="cfd-plan-kpi">
+              <div class="cfd-plan-kpi-label">Base Cell</div>
+              <div class="cfd-plan-kpi-val" id="cfd-kpi-basecell">--</div>
+            </div>
+            <div class="cfd-plan-kpi">
+              <div class="cfd-plan-kpi-label">BlockMesh Cells</div>
+              <div class="cfd-plan-kpi-val" id="cfd-kpi-blockcells">--</div>
+            </div>
+            <div class="cfd-plan-kpi">
+              <div class="cfd-plan-kpi-label">Prism Stack</div>
+              <div class="cfd-plan-kpi-val" id="cfd-kpi-stack">--</div>
+            </div>
+            <div class="cfd-plan-kpi">
+              <div class="cfd-plan-kpi-label">Effective y+</div>
+              <div class="cfd-plan-kpi-val" id="cfd-kpi-yplus">--</div>
+            </div>
+          </div>
+
+          <!-- Validation & Auto-Sizing Notes -->
+          <div class="cfd-plan-alerts" id="cfd-plan-alerts">
+            <div class="cfd-alert-line ok">Switch to CFD Setup to compute live RapidFOAM mesh plan…</div>
+          </div>
+
+          <!-- Action Bar: Build Single Case / Submit Single / Run Grid Study -->
+          <div style="padding:8px 10px; border-top:1px solid var(--border-subtle); background:var(--bg-surface-raised); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; flex-shrink:0;">
+            <div class="toolbar-row" style="flex:1; min-width:180px;">
+              <label class="muted" style="white-space:nowrap;">Case:</label>
+              <input type="text" id="cfd-single-case-name" style="flex:1; min-width:120px; padding:4px 7px; font-size:11.5px;" value="rw26_single">
+            </div>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-xs" id="btn-cfd-build-single" title="Generate OpenFOAM case under runs/">Build Local Case</button>
+              <button class="btn btn-primary btn-xs" id="btn-cfd-submit-single" title="Upload & submit single wing CFD job to connected HPC">Run Single on HPC</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Full RapidFOAM Configuration (5 Sub-Tabs) -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>RapidFOAM Case Configuration</h3>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-xs" id="btn-cfd-open-json">JSON Code</button>
+              <button class="btn btn-primary btn-xs" id="btn-cfd-save-study">Save Study</button>
+            </div>
+          </div>
+
+          <div class="builder-subtabs" id="cfd-subtabs">
+            <button class="builder-subtab active" data-cfd-sub="cfd-pane-fidelity">Fidelity</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-flow">Flow &amp; Air</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-domain">Domain</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-mesh">Mesh &amp; BL</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-solver">Solver &amp; HPC</button>
+          </div>
+
+          <div class="panel-body">
+            <!-- SUB-TAB 1: Fidelity & Grid Study -->
+            <div class="builder-pane active" id="cfd-pane-fidelity">
+              <div class="cfd-section-title">Explore Fidelity Preset (Used by Optimization &amp; Single Runs)</div>
+              <div class="fidelity-grid" id="cfd-fidelity-cards">
+                <label class="fidelity-card selected" data-fidelity="fast">
+                  <input type="radio" name="cfd-explore-fidelity" value="fast" checked>
+                  <div class="fidelity-card-title"><span>Fast</span><span class="fidelity-card-meta">L/20 · 800 it</span></div>
+                  <div class="fidelity-card-desc">Optuna exploration &amp; fast turnaround (~2–3M cells)</div>
+                </label>
+                <label class="fidelity-card" data-fidelity="standard">
+                  <input type="radio" name="cfd-explore-fidelity" value="standard">
+                  <div class="fidelity-card-title"><span>Standard</span><span class="fidelity-card-meta">L/30 · 2500 it</span></div>
+                  <div class="fidelity-card-desc">Production aerodynamic balance &amp; Stage 2 verification</div>
+                </label>
+                <label class="fidelity-card" data-fidelity="fine">
+                  <input type="radio" name="cfd-explore-fidelity" value="fine">
+                  <div class="fidelity-card-title"><span>Fine</span><span class="fidelity-card-meta">L/37.5 · 2500 it</span></div>
+                  <div class="fidelity-card-desc">High-resolution boundary layer &amp; wake vortex capture</div>
+                </label>
+                <label class="fidelity-card" data-fidelity="grid">
+                  <input type="radio" name="cfd-explore-fidelity" value="grid">
+                  <div class="fidelity-card-title"><span>Grid Study</span><span class="fidelity-card-meta">3 meshes</span></div>
+                  <div class="fidelity-card-desc">Richardson mesh independence (coarse &rarr; medium &rarr; fine)</div>
+                </label>
+              </div>
+
+              <div class="mini-grid-2" style="margin-top:4px;">
+                <div class="form-field">
+                  <label>Stage 2 Verify Fidelity</label>
+                  <select id="cfd-verify-fidelity">
+                    <option value="fast">fast</option>
+                    <option value="standard" selected>standard</option>
+                    <option value="fine">fine</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Verify Top-K Pareto Winners</label>
+                  <input type="number" id="cfd-verify-topk" step="1" min="1" max="20">
+                </div>
+              </div>
+
+              <!-- Richardson Grid Study Card -->
+              <div class="card" id="cfd-grid-study-card" style="margin-top:4px;">
+                <h4>
+                  <span>Richardson Grid-Independence Study (3 Meshes)</span>
+                  <span class="badge badge-info">Design Report Proof</span>
+                </h4>
+                <div class="muted" style="margin-bottom:8px;">
+                  Generates 3 cases from your current Tab 1 wing varying <strong>only</strong> background resolution (<code>cells_per_length</code>) while pinning physics, layers, and iterations.
+                </div>
+                <div class="mini-grid-2">
+                  <div class="form-field">
+                    <label>Grid Study Name</label>
+                    <input type="text" id="cfd-grid-name" value="rw26_grid_study">
+                  </div>
+                  <div class="form-field">
+                    <label>Pinned Base Preset</label>
+                    <select id="cfd-grid-base-preset">
+                      <option value="fast">fast (800 iters)</option>
+                      <option value="standard" selected>standard (2500 iters)</option>
+                      <option value="fine">fine (2500 iters)</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label>Levels (cells/length)</label>
+                    <input type="text" id="cfd-grid-levels" value="20, 30, 45" placeholder="20, 30, 45">
+                  </div>
+                  <div class="form-field">
+                    <label>Co-Refine Surface Levels</label>
+                    <select id="cfd-grid-corefine">
+                      <option value="false" selected>Off (clean background ladder)</option>
+                      <option value="true">On (+0 / +1 / +2 surface)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="toolbar-row" style="margin-top:8px; justify-content:flex-end;">
+                  <button class="btn btn-secondary btn-xs" id="btn-cfd-grid-local">Generate 3 Cases Locally</button>
+                  <button class="btn btn-primary btn-xs" id="btn-cfd-grid-hpc">Submit 3 Cases to HPC</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 2: Flow, Ground & Turbulence/Fluid -->
+            <div class="builder-pane" id="cfd-pane-flow">
+              <div class="cfd-section-title">Freestream Flow (Axis Locked: -Z Flow, -Y Downforce)</div>
+              <div class="cfd-dual-vel">
+                <div class="form-field">
+                  <label>Velocity (m/s)</label>
+                  <input type="number" id="cfd-velocity" step="0.5" min="1" max="100">
+                </div>
+                <span class="muted" style="padding-top:14px;">&approx;</span>
+                <div class="form-field">
+                  <label>Speed (km/h)</label>
+                  <input type="number" id="cfd-velocity-kmh" step="1" min="5" max="360">
+                </div>
+              </div>
+              <input type="range" id="cfd-velocity-slider" min="5" max="45" step="0.5" value="20" style="width:100%;">
+
+              <div class="mini-grid-2">
+                <div class="form-field">
+                  <label>Ground Boundary Condition</label>
+                  <select id="cfd-ground-mode">
+                    <option value="slip">slip (Free-Air / Rear Wing)</option>
+                    <option value="moving">moving (Moving Road / Front Wing)</option>
+                    <option value="fixed">fixed (Stationary Floor)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Symmetry Plane X (m)</label>
+                  <input type="number" id="cfd-sym-plane" step="0.01" placeholder="0.0">
+                </div>
+              </div>
+
+              <div class="cfd-section-title">Turbulence Model &amp; Air Properties</div>
+              <div class="mini-grid-3">
+                <div class="form-field">
+                  <label>RANS Model</label>
+                  <select id="cfd-turb-model">
+                    <option value="kOmegaSST">kOmegaSST</option>
+                    <option value="kEpsilon">kEpsilon</option>
+                    <option value="realizableKE">realizableKE</option>
+                    <option value="SpalartAllmaras">SpalartAllmaras</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Intensity (I)</label>
+                  <input type="number" id="cfd-turb-intensity" step="0.001" min="0.0001" max="0.2">
+                </div>
+                <div class="form-field">
+                  <label>nut / nu Ratio</label>
+                  <input type="number" id="cfd-turb-nutratio" step="1" min="1" max="200" placeholder="10">
+                </div>
+              </div>
+              <div class="mini-grid-2">
+                <div class="form-field">
+                  <label>Air Density rho (kg/m&sup3;)</label>
+                  <input type="number" id="cfd-fluid-rho" step="0.005" placeholder="1.225">
+                </div>
+                <div class="form-field">
+                  <label>Kinematic Viscosity nu (m&sup2;/s)</label>
+                  <input type="number" id="cfd-fluid-nu" step="1e-7" placeholder="1.516e-5">
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 3: Domain & Ground -->
+            <div class="builder-pane" id="cfd-pane-domain">
+              <div class="cfd-section-title">Wind Tunnel Domain Sizing</div>
+              <div class="form-field">
+                <label>Domain Sizing Mode</label>
+                <select id="cfd-domain-mode">
+                  <option value="rules_box">Auto — Locked to Study Rules Box (Recommended for Optimization)</option>
+                  <option value="stl">Auto — Scaled per-STL Bounds (RapidFOAM Native)</option>
+                  <option value="custom">Custom Explicit [Min / Max] Box</option>
+                </select>
+                <span class="field-hint">Rules-box lock guarantees identical blockage &amp; background grid across every optimization trial.</span>
+              </div>
+
+              <div id="cfd-domain-padding-group">
+                <div class="cfd-section-title">Auto-Domain Padding Multipliers (blank = fidelity preset)</div>
+                <div class="mini-grid-2">
+                  <div class="form-field"><label>Upstream (+Z &times; L)</label><input type="number" id="cfd-pad-up" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
+                  <div class="form-field"><label>Downstream (-Z &times; L)</label><input type="number" id="cfd-pad-down" step="0.5" min="2" max="25" placeholder="auto (6 / 8 / 10)"></div>
+                  <div class="form-field"><label>Lateral (+X &times; W)</label><input type="number" id="cfd-pad-lat" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
+                  <div class="form-field"><label>Top / Bottom (&times; H)</label><input type="number" id="cfd-pad-top" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
+                </div>
+              </div>
+
+              <div id="cfd-domain-custom-group" style="display:none;">
+                <div class="cfd-section-title">Custom Domain Box Coordinates (m)</div>
+                <div class="mini-grid-3">
+                  <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1"></div>
+                  <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1"></div>
+                  <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2"></div>
+                  <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1"></div>
+                  <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1"></div>
+                  <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2"></div>
+                </div>
+              </div>
+
+              <div class="cfd-section-title">Ground Elevation Override (Optional)</div>
+              <div class="mini-grid-2">
+                <div class="form-field">
+                  <label>Absolute Ground Plane Y (m)</label>
+                  <input type="number" id="cfd-ground-plane" step="0.005" placeholder="auto (0.0 for ground)">
+                </div>
+                <div class="form-field">
+                  <label>Ride Height Clearance (m)</label>
+                  <input type="number" id="cfd-ground-clearance" step="0.005" placeholder="unset">
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 4: Mesh, Per-Surface Overrides & Boundary Layers -->
+            <div class="builder-pane" id="cfd-pane-mesh">
+              <div class="cfd-section-title">Background &amp; SnappyHexMesh Sizing</div>
+              <div class="mini-grid-3">
+                <div class="form-field">
+                  <label>Base Cell (m)</label>
+                  <input type="number" id="cfd-base-cell" step="0.002" min="0.005" max="0.25" placeholder="auto">
+                </div>
+                <div class="form-field">
+                  <label>Cells / Length</label>
+                  <input type="number" id="cfd-cpl" step="1" min="8" max="80" placeholder="auto (20/30)">
+                </div>
+                <div class="form-field">
+                  <label>Max Surf Level</label>
+                  <input type="number" id="cfd-max-level" step="1" min="2" max="9">
+                </div>
+                <div class="form-field">
+                  <label>Surf Level Min</label>
+                  <input type="number" id="cfd-surf-min" step="1" min="1" max="8" placeholder="auto">
+                </div>
+                <div class="form-field">
+                  <label>Surf Level Max</label>
+                  <input type="number" id="cfd-surf-max" step="1" min="1" max="9" placeholder="auto">
+                </div>
+                <div class="form-field">
+                  <label>Edge Level</label>
+                  <input type="number" id="cfd-edge-level" step="1" min="1" max="9" placeholder="auto">
+                </div>
+              </div>
+
+              <div class="mini-grid-2" style="margin-top:2px;">
+                <div class="form-field">
+                  <label>Background Grading</label>
+                  <select id="cfd-grading">
+                    <option value="off">Off (Uniform — Best Quality)</option>
+                    <option value="auto">Auto (Coarser Far-Field)</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label>Feature Angle (deg)</label>
+                  <input type="number" id="cfd-feature-angle" step="5" min="10" max="90" placeholder="auto (35)">
+                </div>
+              </div>
+
+              <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px; padding:4px 0;">
+                <label class="muted"><input type="checkbox" id="cfd-auto-gap" checked> Auto Gap Refinement (4 cells/slot)</label>
+                <label class="muted"><input type="checkbox" id="cfd-auto-size" checked> Auto Feature Sizing (per-part)</label>
+                <label class="muted"><input type="checkbox" id="cfd-auto-fangle" checked> Auto Feature Angle</label>
+                <label class="muted"><input type="checkbox" id="cfd-multiregion-snap" checked> multiRegionFeatureSnap</label>
+              </div>
+
+              <div class="cfd-section-title" style="display:flex; justify-content:space-between; align-items:center;">
+                <span>Per-Surface Refinement Overrides</span>
+                <button class="btn btn-ghost btn-xs" id="btn-cfd-clear-persurf" style="padding:1px 6px; font-size:10px;">Reset All to Auto</button>
+              </div>
+              <table class="data-table compact-table cfd-persurf-table">
+                <thead>
+                  <tr><th>Part</th><th>Surf Min</th><th>Surf Max</th><th>Edge</th><th>Layers</th></tr>
+                </thead>
+                <tbody id="cfd-persurf-tbody"></tbody>
+              </table>
+
+              <div class="cfd-section-title" style="margin-top:6px;">Boundary Layer Prism Stack</div>
+              <div class="mini-grid-3">
+                <div class="form-field"><label>n_layers</label><input type="number" id="cfd-bl-nlayers" step="1" min="0" max="25"></div>
+                <div class="form-field"><label>Expansion</label><input type="number" id="cfd-bl-exp" step="0.05" min="1.05" max="1.5"></div>
+                <div class="form-field"><label>y+ Target</label><input type="number" id="cfd-bl-yplus" step="1" min="0.5" max="150" placeholder="30"></div>
+                <div class="form-field"><label>Max Stack (mm)</label><input type="number" id="cfd-bl-maxstack" step="0.5" min="0.2" max="50" placeholder="auto 25% gap"></div>
+                <div class="form-field"><label>Ground Layers</label><input type="number" id="cfd-bl-gnd-nlayers" step="1" min="0" max="12" placeholder="auto"></div>
+                <div class="form-field" style="justify-content:flex-end; padding-bottom:4px;">
+                  <label class="muted"><input type="checkbox" id="cfd-bl-gnd-en"> Ground BL</label>
+                  <label class="muted"><input type="checkbox" id="cfd-bl-twopass" checked> Two-Pass BL</label>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-TAB 5: Solver, Force Refs, Diagnostics & SLURM -->
+            <div class="builder-pane" id="cfd-pane-solver">
+              <div class="cfd-section-title">Solver &amp; Convergence Monitor</div>
+              <div class="mini-grid-3">
+                <div class="form-field"><label>End Time (iters)</label><input type="number" id="cfd-solver-endtime" step="100" min="50" max="10000" placeholder="auto (800/2500)"></div>
+                <div class="form-field"><label>Write Interval</label><input type="number" id="cfd-solver-write" step="100" min="50" max="5000" placeholder="auto"></div>
+                <div class="form-field">
+                  <label>Reconstruct</label>
+                  <select id="cfd-solver-reconstruct">
+                    <option value="">auto (preset)</option>
+                    <option value="none">none (fastest)</option>
+                    <option value="latest">latest (ParaView)</option>
+                    <option value="all">all</option>
+                  </select>
+                </div>
+                <div class="form-field"><label>Mon. Window</label><input type="number" id="cfd-mon-window" step="20" min="20" max="1000" placeholder="200"></div>
+                <div class="form-field"><label>Mon. Thresh (%)</label><input type="number" id="cfd-mon-thresh" step="0.1" min="0.05" max="10" placeholder="0.5"></div>
+                <div class="form-field"><label>Min Iters</label><input type="number" id="cfd-mon-miniters" step="50" min="50" max="5000" placeholder="300"></div>
+              </div>
+
+              <div class="cfd-section-title">Force References &amp; Field Outputs</div>
+              <div class="mini-grid-3">
+                <div class="form-field"><label>Aref (m&sup2;)</label><input type="number" id="cfd-ref-aref" step="0.1" min="0.01" placeholder="1.0"></div>
+                <div class="form-field"><label>lRef (m)</label><input type="number" id="cfd-ref-lref" step="0.1" min="0.01" placeholder="1.0"></div>
+                <div class="form-field"><label>CofR X (m)</label><input type="number" id="cfd-cofr-x" step="0.05" placeholder="auto"></div>
+                <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05" placeholder="auto"></div>
+                <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05" placeholder="auto"></div>
+                <div class="form-field" style="justify-content:flex-end; padding-bottom:4px;">
+                  <label class="muted"><input type="checkbox" id="cfd-fo-yplus" checked> yPlus</label>
+                  <label class="muted"><input type="checkbox" id="cfd-fo-wss" checked> wallShearStress</label>
+                  <label class="muted"><input type="checkbox" id="cfd-fo-vort"> vorticity</label>
+                </div>
+              </div>
+
+              <div class="cfd-section-title">Parallel &amp; SLURM Cluster Directives</div>
+              <div class="mini-grid-3">
+                <div class="form-field"><label>CPU Cores (n_procs)</label><input type="number" id="cfd-nprocs" step="1" min="1" max="256"></div>
+                <div class="form-field"><label>Partition</label><input type="text" id="cfd-slurm-partition" placeholder="cpu"></div>
+                <div class="form-field"><label>QoS</label><input type="text" id="cfd-slurm-qos" placeholder="cu_hpc"></div>
+                <div class="form-field"><label>Walltime</label><input type="text" id="cfd-slurm-time" placeholder="auto"></div>
+                <div class="form-field"><label>Mem / Core</label><input type="text" id="cfd-slurm-mem" placeholder="2G"></div>
+                <div class="form-field"><label>Exclude Nodes</label><input type="text" id="cfd-slurm-exclude" placeholder="cpu-dx360m4-[01-02]"></div>
+              </div>
+              <div class="mini-grid-2" style="margin-top:4px;">
+                <div class="form-field"><label>OpenFOAM bashrc</label><input type="text" id="cfd-slurm-source" placeholder="$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc"></div>
+                <div class="form-field"><label>Modules (comma-sep)</label><input type="text" id="cfd-slurm-modules" placeholder="GCC/11.3.0, OpenMPI/4.1.4-GCC-11.3.0"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: OPTIMIZATION & LAUNCHER ==================== -->
     <section class="tab-pane" id="tab-launcher">
       <div class="split-even">
         <!-- Left: Design Space Bounds + Sobol Feasibility -->
@@ -481,67 +907,20 @@
               <tbody id="bounds-table-body"></tbody>
             </table>
 
-            <!-- Collapsible CFD, Wind Tunnel & Optimization Quality Settings -->
-            <details class="accordion" style="margin-top:12px;">
-              <summary>CFD, Wind Tunnel &amp; Optimization Settings</summary>
+            <!-- Active CFD Summary Pill (Single source of truth in Tab 2: CFD Setup) -->
+            <div class="cfd-summary-pill" id="launcher-cfd-summary-pill">
+              <span id="launcher-cfd-summary-text" class="mono">CFD: fast · 20 m/s · slip · 16 cores · auto domain</span>
+              <button class="btn btn-secondary btn-xs" id="btn-goto-cfd-setup">Edit in CFD Setup &rarr;</button>
+            </div>
+
+            <!-- Optimizer Quality Gates -->
+            <details class="accordion" style="margin-top:10px;">
+              <summary>Optimizer Feasibility &amp; Convergence Gates</summary>
               <div class="accordion-body">
                 <div class="mini-grid-3">
-                  <div class="form-field">
-                    <label>Velocity (m/s)</label>
-                    <input type="number" id="cfd-velocity" step="1" min="5" max="80">
-                  </div>
-                  <div class="form-field">
-                    <label>Ground Mode</label>
-                    <select id="cfd-ground-mode">
-                      <option value="slip">slip (Free-Air)</option>
-                      <option value="moving">moving (Ground)</option>
-                    </select>
-                  </div>
-                  <div class="form-field">
-                    <label>CPU Cores (n_procs)</label>
-                    <input type="number" id="cfd-nprocs" step="1" min="1" max="128">
-                  </div>
-                  <div class="form-field">
-                    <label>Base Cell Size (m, blank=auto)</label>
-                    <input type="number" id="cfd-base-cell" step="0.005" min="0.01" max="0.2" placeholder="auto">
-                  </div>
-                  <div class="form-field">
-                    <label>Max Surface Level</label>
-                    <input type="number" id="cfd-max-level" step="1" min="2" max="9">
-                  </div>
-                  <div class="form-field">
-                    <label>Verify Top-K</label>
-                    <input type="number" id="cfd-verify-topk" step="1" min="1" max="20">
-                  </div>
-                </div>
-
-                <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                  <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
-                    <span class="muted" style="font-weight:600;">Wind Tunnel Domain Box (m)</span>
-                    <label class="muted" style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-                      <input type="checkbox" id="cfd-domain-auto" checked> Auto-scale to wing
-                    </label>
-                  </div>
-                  <div class="mini-grid-3" id="cfd-domain-inputs">
-                    <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1" placeholder="auto"></div>
-                    <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1" placeholder="auto"></div>
-                    <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2" placeholder="auto"></div>
-                    <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1" placeholder="auto"></div>
-                    <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1" placeholder="auto"></div>
-                    <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2" placeholder="auto"></div>
-                  </div>
-                </div>
-
-                <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Center of Rotation CofR (m, blank=auto) &amp; Optimizer Quality Gates</div>
-                  <div class="mini-grid-3">
-                    <div class="form-field"><label>CofR X (m)</label><input type="number" id="cfd-cofr-x" step="0.05" placeholder="auto"></div>
-                    <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05" placeholder="auto"></div>
-                    <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05" placeholder="auto"></div>
-                    <div class="form-field"><label>Min Downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
-                    <div class="form-field"><label>Max Drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
-                    <div class="form-field"><label>Max Std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>
-                  </div>
+                  <div class="form-field"><label>Min Downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
+                  <div class="form-field"><label>Max Drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
+                  <div class="form-field"><label>Max Std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>
                 </div>
               </div>
             </details>
@@ -1153,6 +1532,7 @@
   <script src="js/pareto.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/wing_builder.js"></script>
+  <script src="js/cfd_setup.js"></script>
   <script src="js/archive.js"></script>
   <script src="js/app.js"></script>
 </body>

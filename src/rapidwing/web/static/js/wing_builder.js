@@ -332,41 +332,17 @@ class WingBuilderUI {
     this.renderCfdAndOptSettings();
   }
 
-  // -------------------- TAB 2: CFD & OPTIMIZATION SETTINGS --------------------
+  // -------------------- TAB 3: OPTIMIZER QUALITY GATES --------------------
   renderCfdAndOptSettings() {
     const cfg = this.state.draftConfig;
-    if (!cfg || !document.getElementById('cfd-velocity')) return;
-    const cfd = cfg.cfd;
-    const opt = cfg.optimization;
-    const isDomAuto = !cfd.domain_box || cfd.domain_box === 'auto' || typeof cfd.domain_box !== 'object';
-    const dom = isDomAuto ? null : cfd.domain_box;
-    const isCofrAuto = !Array.isArray(cfd.force_refs?.CofR);
-    const cofr = isCofrAuto ? null : cfd.force_refs.CofR;
-
-    document.getElementById('cfd-velocity').value = Number(cfd.velocity ?? 20.0);
-    document.getElementById('cfd-ground-mode').value = cfd.ground_mode === 'moving' ? 'moving' : 'slip';
-    document.getElementById('cfd-nprocs').value = Number(cfd.n_procs ?? 16);
-    document.getElementById('cfd-base-cell').value = (cfd.base_cell_size === 'auto' || cfd.base_cell_size == null) ? '' : Number(cfd.base_cell_size);
-    document.getElementById('cfd-max-level').value = Number(cfd.mesh_params?.max_surface_level ?? 6);
-    document.getElementById('cfd-verify-topk').value = Number(cfd.verify_top_k ?? 5);
-
-    const domChk = document.getElementById('cfd-domain-auto');
-    if (domChk) domChk.checked = isDomAuto;
-    const domIds = ['cfd-dom-xmin', 'cfd-dom-ymin', 'cfd-dom-zmin', 'cfd-dom-xmax', 'cfd-dom-ymax', 'cfd-dom-zmax'];
-    domIds.forEach((id, i) => {
-      const inp = document.getElementById(id);
-      if (!inp) return;
-      inp.disabled = isDomAuto;
-      inp.value = dom ? Number(i < 3 ? dom.min[i] : dom.max[i - 3]) : '';
-    });
-
-    document.getElementById('cfd-cofr-x').value = cofr ? Number(cofr[0]) : '';
-    document.getElementById('cfd-cofr-y').value = cofr ? Number(cofr[1]) : '';
-    document.getElementById('cfd-cofr-z').value = cofr ? Number(cofr[2]) : '';
-
-    document.getElementById('opt-min-df').value = opt.min_downforce_N != null ? Number(opt.min_downforce_N) : 0;
-    document.getElementById('opt-max-drift').value = Number(opt.max_accept_drift_pct ?? 1.5);
-    document.getElementById('opt-max-std').value = Number(opt.max_accept_std_pct ?? 5.0);
+    if (!cfg) return;
+    const opt = cfg.optimization || {};
+    const elDf = document.getElementById('opt-min-df');
+    const elDr = document.getElementById('opt-max-drift');
+    const elSt = document.getElementById('opt-max-std');
+    if (elDf) elDf.value = opt.min_downforce_N != null ? Number(opt.min_downforce_N) : 0;
+    if (elDr) elDr.value = Number(opt.max_accept_drift_pct ?? 1.5);
+    if (elSt) elSt.value = Number(opt.max_accept_std_pct ?? 5.0);
   }
 
   // -------------------- SUB-TAB 1: ELEMENTS --------------------
@@ -1062,74 +1038,6 @@ class WingBuilderUI {
         else this.markDirty(true);
       });
     };
-    bindNum('cfd-velocity', v => { this.state.draftConfig.cfd.velocity = Math.max(1, v); });
-    bindNum('cfd-nprocs', v => { this.state.draftConfig.cfd.n_procs = Math.max(1, Math.round(v)); });
-    document.getElementById('cfd-base-cell')?.addEventListener('change', (e) => {
-      const raw = e.target.value.trim();
-      if (!raw) {
-        this.state.draftConfig.cfd.base_cell_size = 'auto';
-      } else {
-        const v = parseFloat(raw);
-        if (Number.isFinite(v) && v > 0) this.state.draftConfig.cfd.base_cell_size = Math.max(0.005, v);
-      }
-      this.markDirty(true);
-    });
-    bindNum('cfd-max-level', v => { this.state.draftConfig.cfd.mesh_params.max_surface_level = Math.max(1, Math.round(v)); });
-    bindNum('cfd-verify-topk', v => { this.state.draftConfig.cfd.verify_top_k = Math.max(1, Math.round(v)); });
-
-    const gmEl = document.getElementById('cfd-ground-mode');
-    if (gmEl) {
-      gmEl.addEventListener('change', (e) => {
-        this.state.draftConfig.cfd.ground_mode = e.target.value;
-        this.emitChange(true);
-      });
-    }
-
-    document.getElementById('cfd-domain-auto')?.addEventListener('change', (e) => {
-      if (e.target.checked) {
-        this.state.draftConfig.cfd.domain_box = 'auto';
-      } else {
-        const cur = (this.state.lastPreview && this.state.lastPreview.domain_box)
-          || { min: [0.0, -0.5, -4.5], max: [2.0, 2.5, 2.0] };
-        this.state.draftConfig.cfd.domain_box = cloneJson(cur);
-      }
-      this.renderCfdAndOptSettings();
-      this.emitChange(true);
-    });
-
-    const ensureExplicitDom = () => {
-      if (!this.state.draftConfig.cfd.domain_box || typeof this.state.draftConfig.cfd.domain_box !== 'object') {
-        this.state.draftConfig.cfd.domain_box = { min: [0.0, -0.5, -4.5], max: [2.0, 2.5, 2.0] };
-      }
-      return this.state.draftConfig.cfd.domain_box;
-    };
-    bindNum('cfd-dom-xmin', v => { ensureExplicitDom().min[0] = v; }, true);
-    bindNum('cfd-dom-ymin', v => { ensureExplicitDom().min[1] = v; }, true);
-    bindNum('cfd-dom-zmin', v => { ensureExplicitDom().min[2] = v; }, true);
-    bindNum('cfd-dom-xmax', v => { ensureExplicitDom().max[0] = v; }, true);
-    bindNum('cfd-dom-ymax', v => { ensureExplicitDom().max[1] = v; }, true);
-    bindNum('cfd-dom-zmax', v => { ensureExplicitDom().max[2] = v; }, true);
-
-    const bindCofr = (id, ax) => {
-      document.getElementById(id)?.addEventListener('change', () => {
-        const xs = ['cfd-cofr-x', 'cfd-cofr-y', 'cfd-cofr-z'].map(i => document.getElementById(i).value.trim());
-        if (xs.every(s => s === '')) {
-          this.state.draftConfig.cfd.force_refs.CofR = 'auto';
-        } else {
-          const cur = Array.isArray(this.state.draftConfig.cfd.force_refs.CofR)
-            ? [...this.state.draftConfig.cfd.force_refs.CofR]
-            : [0.0, 0.5, 0.0];
-          const v = parseFloat(xs[ax]);
-          if (Number.isFinite(v)) cur[ax] = v;
-          this.state.draftConfig.cfd.force_refs.CofR = cur;
-        }
-        this.markDirty(true);
-      });
-    };
-    bindCofr('cfd-cofr-x', 0);
-    bindCofr('cfd-cofr-y', 1);
-    bindCofr('cfd-cofr-z', 2);
-
     bindNum('opt-min-df', v => { this.state.draftConfig.optimization.min_downforce_N = v > 0 ? v : null; });
     bindNum('opt-max-drift', v => { this.state.draftConfig.optimization.max_accept_drift_pct = Math.max(0.1, v); });
     bindNum('opt-max-std', v => { this.state.draftConfig.optimization.max_accept_std_pct = Math.max(0.1, v); });

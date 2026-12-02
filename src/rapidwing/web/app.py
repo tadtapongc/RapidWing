@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from rapidwing import __version__
+from rapidwing.web.routers import cfd as _cfd_router
 from rapidwing.web.routers import cluster as _cluster_router
 from rapidwing.web.routers import designer as _designer_router
 from rapidwing.web.routers import runs as _runs_router
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(_designer_router.router)
+    application.include_router(_cfd_router.router)
     application.include_router(_cluster_router.router)
     application.include_router(_runs_router.router)
 

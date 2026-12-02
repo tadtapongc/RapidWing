@@ -350,3 +350,48 @@ def test_studio_trial_telemetry_forces_residuals_and_log() -> None:
         root = RUNS_DIR / "_pytest_trial_tel"
         if root.exists():
             shutil.rmtree(root)
+
+
+def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
+    import json
+    from rapidwing.cad.stl_builder import export_wing_stls
+    from rapidwing.cfd.rapidfoam_adapter import generate_grid_study_cases
+    from rapidwing.geometry.wing import build_wing_geometry
+    from rapidwing.schema import StudyConfig
+    from rapidwing.web.routers.cfd import PlanPreviewRequest, cfd_plan_preview
+    from rapidwing.web.state import STUDIES_DIR
+
+    raw = json.loads((STUDIES_DIR / "rear_wing_3elem.json").read_text(encoding="utf-8"))
+    raw["cfd"]["mesh_regions"] = {
+        "flap2": {"surface_level": [4, 6], "edge_level": 6, "n_layers": 5},
+    }
+    raw["cfd"]["solver"] = {"end_time": 1200}
+
+    plan = cfd_plan_preview(PlanPreviewRequest(study_config=raw))
+    assert plan["valid"] is True
+    assert plan["solver"]["end_time"] == 1200
+    assert plan["mesh_params"]["base_cell_size"] == pytest.approx(0.0375)
+    assert len(plan["mesh_params"]["refinement_regions"]) >= 2
+    flap2 = next(p for p in plan["per_surface"] if p["name"] == "flap2")
+    assert flap2["overridden"] is True
+    assert flap2["surface_level"] == [4, 6]
+    assert flap2["n_layers"] == 5
+
+    # Generate 2-level Richardson grid study in tmp_path
+    study = StudyConfig.from_dict(raw)
+    design = study.build_design()
+    geom = build_wing_geometry(design)
+    stl_paths, _ = export_wing_stls(geom, tmp_path / "stl", verify=True)
+    cases = generate_grid_study_cases(
+        design,
+        study.cfd,
+        stl_paths,
+        tmp_path / "grid",
+        base_name="rw_test_grid",
+        base_preset="fast",
+        levels=(16, 24),
+        co_refine_surface=False,
+    )
+    assert len(cases) == 2
+    for c in cases:
+        assert (tmp_path / "grid" / c["case_name"] / "system" / "blockMeshDict").is_file()
