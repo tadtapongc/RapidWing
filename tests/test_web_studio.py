@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -109,7 +108,9 @@ def test_studio_feasibility_check_compare_and_cluster_status() -> None:
 
 def test_studio_json_editor_validate_save_delete() -> None:
     import json
+
     from fastapi import HTTPException
+
     from rapidwing.web.routers.designer import (
         StudyJsonRequest,
         StudySaveRequest,
@@ -173,6 +174,7 @@ def test_studio_json_editor_validate_save_delete() -> None:
 
 def test_studio_live_wing_builder_add_delete_elements_and_airfoil_upload() -> None:
     import json
+
     from rapidwing.web.routers.designer import (
         AirfoilUploadRequest,
         DesignPreviewRequest,
@@ -232,7 +234,9 @@ def test_studio_live_wing_builder_add_delete_elements_and_airfoil_upload() -> No
 
 def test_studio_archive_bookmarks_and_local_run_delete() -> None:
     import json
+
     from fastapi import HTTPException
+
     from rapidwing.web.routers.runs import (
         BookmarkCreateRequest,
         create_bookmark,
@@ -309,6 +313,7 @@ def test_studio_archive_bookmarks_and_local_run_delete() -> None:
 
 def test_studio_trial_telemetry_forces_residuals_and_log() -> None:
     import shutil
+
     from rapidwing.web.routers.runs import get_trial_log, get_trial_telemetry
     from rapidwing.web.state import RUNS_DIR
 
@@ -356,6 +361,7 @@ def test_studio_trial_telemetry_convergence_detail() -> None:
     """The inspector gets the monitor verdict, ±% variation, progress and both noise gates."""
     import json
     import shutil
+
     from rapidwing.web.routers.runs import get_trial_telemetry
     from rapidwing.web.state import RUNS_DIR
 
@@ -364,7 +370,10 @@ def test_studio_trial_telemetry_convergence_detail() -> None:
     fdir = tmp_case / "postProcessing" / "forces" / "0"
     fdir.mkdir(parents=True, exist_ok=True)
     try:
-        lines = ["# Force", "# Time total_x total_y total_z pressure_x pressure_y pressure_z viscous_x viscous_y viscous_z"]
+        lines = [
+            "# Force",
+            "# Time total_x total_y total_z pressure_x pressure_y pressure_z viscous_x viscous_y viscous_z",
+        ]
         for it in range(1, 301):
             wobble = 0.4 * (1 if it % 2 else -1)
             lines.append(f"{it} 0.0 {-100.0 + wobble:.3f} {-40.0:.3f} 0.0 -100.0 -38.0 0.0 0.0 -2.0")
@@ -396,6 +405,7 @@ def test_studio_trial_telemetry_convergence_detail() -> None:
 
 def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
     import json
+
     from rapidwing.cad.stl_builder import export_wing_stls
     from rapidwing.cfd.rapidfoam_adapter import generate_grid_study_cases
     from rapidwing.geometry.wing import build_wing_geometry
@@ -502,8 +512,9 @@ class _FakeSSH:
 
 
 def _isolate_cluster_config(tmp_path, monkeypatch, rapidfoam_cfg=None):
-    from rapidwing.web import state as state_mod
     import rapidfoam.web.state as rf_state
+
+    from rapidwing.web import state as state_mod
 
     cfg_file = tmp_path / ".rapidwing_cluster.json"
     monkeypatch.setattr(state_mod, "CLUSTER_CONFIG_FILE", cfg_file)

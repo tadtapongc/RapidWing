@@ -11,10 +11,9 @@ import pytest
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import TrialResult
 from rapidwing.cfd.rapidfoam_adapter import generate_case
+from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult
 from rapidwing.cfd.screen_2d import (
     Screen2DResult,
-    gmsh_available,
-    lift_2d_bounds_to_3d,
     run_2d_screen,
     write_2d_openfoam_case,
 )
@@ -29,7 +28,6 @@ from rapidwing.geometry.multipoint import (
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.driver import OptimizationDriver
 from rapidwing.schema import StudyConfig
-from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult
 from tests.test_optimizer import MockAsyncRunner, _mock_aero_evaluator, _mock_case_builder
 
 REAR_STUDY = Path(__file__).resolve().parents[1] / "studies" / "rear_wing_3elem.json"

@@ -175,7 +175,10 @@ def test_triangulate_cap_falls_back_for_non_strip_polygons() -> None:
     tris = triangulate_cap(comb)
     assert len(tris) == len(comb) - 2
     area = sum(
-        0.5 * abs((comb[b, 0] - comb[a, 0]) * (comb[c, 1] - comb[a, 1]) - (comb[b, 1] - comb[a, 1]) * (comb[c, 0] - comb[a, 0]))
+        0.5 * abs(
+            (comb[b, 0] - comb[a, 0]) * (comb[c, 1] - comb[a, 1])
+            - (comb[b, 1] - comb[a, 1]) * (comb[c, 0] - comb[a, 0])
+        )
         for a, b, c in tris
     )
     assert area == pytest.approx(polygon_signed_area(comb))

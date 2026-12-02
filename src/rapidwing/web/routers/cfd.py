@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.rapidfoam_adapter import (
@@ -164,7 +164,9 @@ def cfd_grid_study(req: GridStudyRequest) -> dict[str, Any]:
 
     levels = tuple(sorted(set(int(v) for v in req.levels if int(v) >= 5)))
     if len(levels) < 2:
-        raise HTTPException(status_code=400, detail="Provide at least 2 ascending cells/length levels (e.g. 20, 30, 45)")
+        raise HTTPException(
+            status_code=400, detail="Provide at least 2 ascending cells/length levels (e.g. 20, 30, 45)"
+        )
 
     safe = _safe_name(req.out_name, f"{study.study_name}_grid")
     out_root = RUNS_DIR / safe

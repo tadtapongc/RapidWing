@@ -19,13 +19,24 @@ bo = ["torch>=2.1", "botorch>=0.11", "optuna>=3.6"]
 step = ["build123d>=0.7"]
 2d = ["gmsh>=4.12"]
 web = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2.0", "paramiko>=3.0"]
-dev = ["pytest>=7.4"]
+dev = ["pytest>=7.4", "ruff>=0.6"]
 
 [project.scripts]
 rapidwing = "rapidwing.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+# CI gate, same rule families as RapidFOAM.
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B"]
+# B905 (zip without strict=) only exists from Python 3.10, so RapidFOAM (py39) never enforces it.
+# Adding strict=True changes runtime behaviour in geometry code; opt in per call site instead.
+ignore = ["B905"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

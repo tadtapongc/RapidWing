@@ -9,7 +9,6 @@ import shutil
 import threading
 import time
 import uuid
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,7 +19,7 @@ from scipy.stats.qmc import Sobol
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import convergence_summary, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import generate_case
-from rapidwing.cfd.runner import LocalRunner, SlurmRunner, SshSlurmRunner
+from rapidwing.cfd.runner import LocalRunner, SshSlurmRunner
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.driver import DesignSpaceCodec, OptimizationDriver
@@ -329,7 +328,7 @@ def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
             "        ev = evaluate_trial(cdir)\n"
             "        d = ev.to_dict()\n"
             "        d.update({'trial_id': idx+1, 'name': row.get('name', f'pt{idx:02d}'), 'stage': 'explore',\n"
-            "                  'state': 'COMPLETE' if ev.feasible else ('RUNNING' if ev.status == 'no_data' else 'CFD_FAILED'),\n"
+            "                  'state': 'COMPLETE' if ev.feasible else ('RUNNING' if ev.status == 'no_data' else 'CFD_FAILED'),\n"  # noqa: E501 (verbatim remote script)
             "                  'params': params, 'sweep_param': p_name, 'sweep_value': val,\n"
             "                  'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})})\n"
             "        trials.append(d)\n"
@@ -410,7 +409,9 @@ def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
             f"--build-cases --fidelity {shlex.quote(req.fidelity)} --run slurm "
             f"> {shlex.quote(log_file)} 2>&1"
         )
-        job = studio_state.register_job(kind="remote_sweep", study_name=study.study_name, out_dir=f"{root}/{remote_out}")
+        job = studio_state.register_job(
+            kind="remote_sweep", study_name=study.study_name, out_dir=f"{root}/{remote_out}"
+        )
         job.remote_log = f"{root}/{log_file}"
         job.append_log(f"Submitting remote 1D sweep {req.param}=[{vals_str}] on HPC...")
         rc, out, err = ssh.run_command(cmd, timeout=90.0)
@@ -544,7 +545,7 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             f"root = Path(os.path.expanduser({root!r}))\n"
             f"log_path = Path(os.path.expanduser({remote_log!r}))\n"
             "log_path.parent.mkdir(parents=True, exist_ok=True)\n"
-            "py = next((str(p) for p in (root / '.venv/bin/python', root / '.venv/bin/python3') if p.is_file()), sys.executable)\n"
+            "py = next((str(p) for p in (root / '.venv/bin/python', root / '.venv/bin/python3') if p.is_file()), sys.executable)\n"  # noqa: E501 (verbatim remote script)
             "env = os.environ.copy()\n"
             "env['PATH'] = str(root / '.venv/bin') + ':' + env.get('PATH', '')\n"
             "extra_pp = [str(root / 'src'), str(root.parent / 'RapidFOAM' / 'src')]\n"
@@ -782,13 +783,13 @@ def get_trial_telemetry(
         "            if h.lower().endswith('_initial') or h in {'Ux','Uy','Uz','p','k','omega','nuTilda'}:\n"
         "                short = h.replace('_initial', '')\n"
         "                vals = dd.get(h, [])\n"
-        "                s_out = [float(vals[i]) if (i < len(vals) and vals[i] is not None and vals[i] > 0) else None for i in idxs]\n"
+        "                s_out = [float(vals[i]) if (i < len(vals) and vals[i] is not None and vals[i] > 0) else None for i in idxs]\n"  # noqa: E501 (verbatim remote script)
         "                if any(x is not None for x in s_out): r_series[short] = s_out\n"
         "    ev = evaluate_trial(p)\n"
-        "    mesh = {'cell_count': ev.cell_count, 'max_non_ortho': ev.max_non_ortho, 'max_skewness': ev.max_skewness, 'yplus_mean': ev.yplus_mean, 'yplus_max': ev.yplus_max, 'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})}\n"
+        "    mesh = {'cell_count': ev.cell_count, 'max_non_ortho': ev.max_non_ortho, 'max_skewness': ev.max_skewness, 'yplus_mean': ev.yplus_mean, 'yplus_max': ev.yplus_max, 'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})}\n"  # noqa: E501 (verbatim remote script)
         "    logs = sorted(q.name for q in p.glob('log.*') if q.is_file())\n"
         "    conv = convergence_summary(ev) if convergence_summary else None\n"
-        "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'convergence': conv, 'available_logs': logs}))\n"
+        "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'convergence': conv, 'available_logs': logs}))\n"  # noqa: E501 (verbatim remote script)
         "PY\n"
     )
     rc, out, err = ssh.run_command(cmd, timeout=45.0)
@@ -1076,7 +1077,13 @@ def pull_remote_run_to_local(req: PullRemoteRunRequest) -> dict[str, Any]:
         ssh.download_file(f"{remote_dir}/sweep_manifest.json", local_dir / "sweep_manifest.json")
     except Exception:
         pass
-    return {"ok": True, "name": safe, "kind": "sweep", "local_dir": str(local_dir), "n_trials": len(data.get("trials", []))}
+    return {
+        "ok": True,
+        "name": safe,
+        "kind": "sweep",
+        "local_dir": str(local_dir),
+        "n_trials": len(data.get("trials", [])),
+    }
 
 
 @router.delete("/local/{name}")

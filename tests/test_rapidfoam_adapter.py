@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import replace
-import math
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -66,7 +66,9 @@ def test_auto_domain_and_base_cell_constant_across_trials() -> None:
     """Two different wing trials in the same study must share identical domain & base_cell_size."""
     study = StudyConfig.from_json(STUDY_PATH)
     d_small = study.build_design({"flap1.chord": 0.14, "flap2.chord": 0.12, "flap2.angle_deg": 42.0})
-    d_large = study.build_design({"flap1.chord": 0.24, "flap2.chord": 0.20, "flap2.angle_deg": 62.0, "gurney.height_mm": 12.0})
+    d_large = study.build_design(
+        {"flap1.chord": 0.24, "flap2.chord": 0.20, "flap2.angle_deg": 62.0, "gurney.height_mm": 12.0}
+    )
 
     cfg_a = build_rapidfoam_config(d_small, study.cfd, fidelity="fast", reconstruct="none")
     cfg_b = build_rapidfoam_config(d_large, study.cfd, fidelity="fast", reconstruct="none")

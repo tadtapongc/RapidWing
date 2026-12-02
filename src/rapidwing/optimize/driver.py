@@ -455,8 +455,12 @@ class SciPySurrogateProposer(CandidateProposer):
         smooth_df = float(np.clip(np.mean(df_sems**2) + 1e-4, 1e-4, 0.25))
         smooth_dr = float(np.clip(np.mean(dr_sems**2) + 1e-4, 1e-4, 0.25))
 
-        rbf_df = RBFInterpolator(x_feas, (y_df - y_df.mean()) / df_scale, kernel="thin_plate_spline", smoothing=smooth_df)
-        rbf_dr = RBFInterpolator(x_feas, (y_dr - y_dr.mean()) / dr_scale, kernel="thin_plate_spline", smoothing=smooth_dr)
+        rbf_df = RBFInterpolator(
+            x_feas, (y_df - y_df.mean()) / df_scale, kernel="thin_plate_spline", smoothing=smooth_df
+        )
+        rbf_dr = RBFInterpolator(
+            x_feas, (y_dr - y_dr.mean()) / dr_scale, kernel="thin_plate_spline", smoothing=smooth_dr
+        )
 
         rbf_feas: RBFInterpolator | None = None
         if cfd_failed:
@@ -831,7 +835,7 @@ class OptimizationDriver:
     ) -> list[TrialRecord]:
         finished: list[TrialRecord] = []
         done_ids: list[int] = []
-        for tid, (rec, handle) in active.items():
+        for tid, (_rec, handle) in active.items():
             run_res = self.runner.poll(handle)
             if run_res is None:
                 continue
@@ -882,24 +886,19 @@ class OptimizationDriver:
                     can_submit = len(active) == 0
 
             if can_submit:
-                slots = min(remaining, max_conc - len(active))
                 history = self.store.list_trials(
                     self.study.study_name,
                     stage="explore",
                     states=("COMPLETE", "CFD_FAILED", "GEO_INFEASIBLE"),
                 )
-                running = [rec for rec, _ in active.values()]
-                n_cfd_done_or_run = used_cfd
-                if n_cfd_done_or_run < self.study.optimization.warmup_sobol_trials:
-                    proposer: CandidateProposer = self.warmup_proposer
-                    n_ask = min(slots, self.study.optimization.warmup_sobol_trials - n_cfd_done_or_run)
-                else:
-                    proposer = self.active_proposer
-                    n_ask = 1 if dispatch == "async" else slots
 
-                # In async mode, fill all available slots sequentially with updated X_pending
+                # In async mode, fill all available slots sequentially with updated X_pending.
+                # The proposer and batch size are chosen per iteration below.
+                def _remaining() -> int:
+                    return target_cfd - self.store.count_cfd_trials(self.study.study_name, stage="explore")
+
                 attempts = 0
-                while len(active) < max_conc and (target_cfd - self.store.count_cfd_trials(self.study.study_name, stage="explore")) > 0 and attempts < max_conc * 4:
+                while len(active) < max_conc and _remaining() > 0 and attempts < max_conc * 4:
                     attempts += 1
                     running = [rec for rec, _ in active.values()]
                     curr_used = self.store.count_cfd_trials(self.study.study_name, stage="explore")
