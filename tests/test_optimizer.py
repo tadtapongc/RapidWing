@@ -600,3 +600,91 @@ def test_case_build_failure_is_recorded_and_study_continues(tmp_path: Path) -> N
     assert len(failed) == 1 and failed[0].state == "GEO_INFEASIBLE"
     assert not [t for t in trials if t.state in ("PENDING", "RUNNING")]
     assert len([t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]) == study.optimization.n_trials
+
+
+def _verify_study() -> StudyConfig:
+    study = _small_async_study()
+    return replace(
+        study,
+        cfd=replace(study.cfd, verify_top_k=3),
+        optimization=replace(study.optimization, max_concurrent=2),
+    )
+
+
+def _driver_at_commit(study: StudyConfig, run_dir: Path, runner: CaseRunner, sha: str):
+    drv = _driver(study, run_dir, runner)
+    drv.rw_sha = sha  # what detect_repo_shas() returns after a new commit is checked out
+    return drv
+
+
+def test_verify_resumed_on_a_new_commit_is_not_repeated(tmp_path: Path) -> None:
+    """Restarting after `git pull` re-verified every design (~1 day each at standard)."""
+    study = _verify_study()
+    run_dir = tmp_path / "verify_new_commit"
+    with _driver_at_commit(study, run_dir, MockAsyncRunner(polls_to_finish=1), "aaaa") as drv:
+        drv.run_exploration()
+    with _driver_at_commit(study, run_dir, _InterruptingRunner(), "aaaa") as drv:
+        with pytest.raises(_Interrupted):
+            drv.run_verification()
+        orphans = drv.store.list_trials(study.study_name, stage="verify", states=("RUNNING",))
+    assert len(orphans) == 2
+
+    runner = _ReattachingRunner()
+    runner._counter = 1000
+    with _driver_at_commit(study, run_dir, runner, "bbbb") as drv:
+        verify, _ = drv.run_verification()
+    assert sorted(runner.reattached) == sorted(o.job_id for o in orphans)
+    designs = [t.design_hash for t in verify]
+    assert len(designs) == len(set(designs)) >= len(orphans)  # orphans finished, none resubmitted
+    assert all(t.state == "COMPLETE" for t in verify)
+
+    # Another commit later: nothing is re-run at all.
+    with _driver_at_commit(study, run_dir, MockAsyncRunner(polls_to_finish=1), "cccc") as drv:
+        again, _ = drv.run_verification()
+    assert [t.trial_id for t in again] == [t.trial_id for t in verify]
+
+
+def test_verify_reruns_when_cfd_setup_changes(tmp_path: Path) -> None:
+    study = _verify_study()
+    run_dir = tmp_path / "verify_new_setup"
+    with _driver_at_commit(study, run_dir, MockAsyncRunner(polls_to_finish=1), "aaaa") as drv:
+        drv.run_exploration()
+        first, _ = drv.run_verification()
+
+    faster = replace(study, cfd=replace(study.cfd, velocity=study.cfd.velocity + 5.0))
+    with _driver_at_commit(faster, run_dir, MockAsyncRunner(polls_to_finish=1), "aaaa") as drv:
+        second, _ = drv.run_verification()
+    assert len(second) == 2 * len(first)  # a real setup change still forces new runs
+
+
+def test_find_same_setup_rules_and_legacy_database(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "legacy.db"
+    with StudyStore(db):
+        pass
+    # Simulate a database written before setup_hash existed.
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE trials DROP COLUMN setup_hash")
+        conn.execute("DROP INDEX IF EXISTS idx_trials_design")
+        conn.execute("INSERT INTO studies VALUES ('s', '{}', 'a', 'b', 0)")
+        conn.execute(
+            "INSERT INTO trials (study_name, stage, fidelity, state, sampler, params_json, design_hash,"
+            " provenance_hash, created_at, updated_at) VALUES"
+            " ('s', 'verify', 'standard', 'RUNNING', 'x', '{}', 'D1', 'P_old', 0, 0)"
+        )
+
+    with StudyStore(db) as store:  # migrates: adds the column, old row has NULL
+        legacy = store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D1", setup_hash="S1")
+        assert legacy is not None and legacy.setup_hash is None
+        assert store.find_same_setup("s", stage="verify", fidelity="fast", design_hash="D1", setup_hash="S1") is None
+
+        kw = dict(study_name="s", stage="verify", fidelity="standard", sampler="x", params={})
+        store.create_trial(state="CFD_FAILED", design_hash="D2", provenance_hash="P1", setup_hash="S2", **kw)
+        assert store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D2", setup_hash="S2") is None
+
+        done = store.create_trial(state="COMPLETE", design_hash="D3", provenance_hash="P2", setup_hash="S3", **kw)
+        found = store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D3", setup_hash="S3")
+        assert found is not None and found.trial_id == done.trial_id
+        assert store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D3", setup_hash="other") is None
+        assert store.journal_mode == "DELETE"

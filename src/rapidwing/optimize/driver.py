@@ -29,6 +29,7 @@ from rapidwing.optimize.store import (
     StudyStore,
     TrialRecord,
     compute_provenance_hash,
+    compute_setup_hash,
     detect_repo_shas,
 )
 from rapidwing.schema import StudyConfig, WingDesign
@@ -632,6 +633,35 @@ class OptimizationDriver:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def _find_existing(
+        self,
+        design: WingDesign,
+        prov_hash: str,
+        *,
+        stage: str,
+        fidelity: str,
+    ) -> tuple[TrialRecord | None, str]:
+        """Return ``(existing trial or None, setup_hash)`` for a candidate design.
+
+        Exploration matches on the full provenance hash only. Verify and multipoint runs
+        are expensive and selected deterministically, so they also match a trial of the same
+        design and setup made by another code version (``StudyStore.find_same_setup``):
+        restarting the optimizer after a commit must not repeat them.
+        """
+        setup_hash = compute_setup_hash(design, self.study.cfd, fidelity=fidelity)
+        existing = self.store.find_by_provenance(
+            self.study.study_name, prov_hash, stage=stage, fidelity=fidelity
+        )
+        if existing is None and stage != "explore":
+            existing = self.store.find_same_setup(
+                self.study.study_name,
+                stage=stage,
+                fidelity=fidelity,
+                design_hash=design.content_hash(),
+                setup_hash=setup_hash,
+            )
+        return existing, setup_hash
+
     def _submit_candidate(
         self,
         params: dict[str, float],
@@ -656,9 +686,7 @@ class OptimizationDriver:
         )
 
         # Deduplicate across restarts
-        existing = self.store.find_by_provenance(
-            self.study.study_name, prov_hash, stage=stage, fidelity=fidelity
-        )
+        existing, setup_hash = self._find_existing(tmp_design, prov_hash, stage=stage, fidelity=fidelity)
         if existing is not None:
             return None
 
@@ -673,6 +701,7 @@ class OptimizationDriver:
                 params=params,
                 design_hash=tmp_design.content_hash(),
                 provenance_hash=prov_hash,
+                setup_hash=setup_hash,
                 feasible=False,
                 infeasible_reason=reason,
                 metrics=metrics,
@@ -688,6 +717,7 @@ class OptimizationDriver:
             params=params,
             design_hash=tmp_design.content_hash(),
             provenance_hash=prov_hash,
+            setup_hash=setup_hash,
             metrics=metrics,
         )
         trial_name = f"{tag_prefix}_{rec.trial_id:04d}_{fidelity}"
@@ -709,6 +739,7 @@ class OptimizationDriver:
                 params=params,
                 design_hash=tmp_design.content_hash(),
                 provenance_hash=prov_hash,
+                setup_hash=setup_hash,
                 feasible=False,
                 infeasible_reason=f"case_build_error({exc})",
                 metrics=metrics,
@@ -1061,9 +1092,7 @@ class OptimizationDriver:
             rapidwing_sha=self.rw_sha,
             rapidfoam_sha=self.rf_sha,
         )
-        existing = self.store.find_by_provenance(
-            self.study.study_name, prov_hash, stage=stage, fidelity=fidelity
-        )
+        existing, setup_hash = self._find_existing(off_design, prov_hash, stage=stage, fidelity=fidelity)
         if existing is not None:
             return existing.trial_id, None
 
@@ -1079,6 +1108,7 @@ class OptimizationDriver:
                 params=params,
                 design_hash=off_design.content_hash(),
                 provenance_hash=prov_hash,
+                setup_hash=setup_hash,
                 feasible=False,
                 infeasible_reason=reason,
             ).trial_id
@@ -1096,6 +1126,7 @@ class OptimizationDriver:
             params=params,
             design_hash=off_design.content_hash(),
             provenance_hash=prov_hash,
+            setup_hash=setup_hash,
         )
         trial_dir = self.work_dir / "trials" / f"mp_{mode}_{rec.trial_id:04d}_{fidelity}"
         try:

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS trials (
     params_json         TEXT NOT NULL,
     design_hash         TEXT NOT NULL,
     provenance_hash     TEXT NOT NULL,
+    setup_hash          TEXT,                -- provenance without code SHAs (NULL on old rows)
     case_dir            TEXT,
     job_id              TEXT,
     feasible            INTEGER,             -- 1 feasible, 0 infeasible, NULL pending/running
@@ -67,6 +68,11 @@ CREATE INDEX IF NOT EXISTS idx_trials_provenance
     ON trials(study_name, stage, fidelity, provenance_hash);
 """
 
+_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_trials_design
+    ON trials(study_name, stage, fidelity, design_hash);
+"""
+
 
 @dataclass
 class TrialRecord:
@@ -82,6 +88,7 @@ class TrialRecord:
     design_hash: str
     provenance_hash: str
     case_dir: str | None = None
+    setup_hash: str | None = None
     job_id: str | None = None
     feasible: bool | None = None
     infeasible_reason: str | None = None
@@ -201,6 +208,20 @@ def compute_provenance_hash(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
+def compute_setup_hash(design: WingDesign, cfd_cfg: CfdConfig, *, fidelity: str) -> str:
+    """Code-independent hash of geometry, CFD setup and fidelity.
+
+    ``compute_provenance_hash`` also covers the git SHAs, so after any commit a restarted
+    optimizer no longer recognises verify / multipoint runs it already did and repeats
+    them (~1 day each at standard fidelity). Those stages also match on this hash.
+    """
+    design_dict = design.to_dict()
+    design_dict.pop("name", None)
+    payload = {"design": design_dict, "cfd": cfd_cfg.to_dict(), "fidelity": fidelity}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
 def _row_to_record(row: sqlite3.Row) -> TrialRecord:
     feas_raw = row["feasible"]
     feasible = None if feas_raw is None else bool(feas_raw)
@@ -214,6 +235,7 @@ def _row_to_record(row: sqlite3.Row) -> TrialRecord:
         params=json.loads(row["params_json"]),
         design_hash=str(row["design_hash"]),
         provenance_hash=str(row["provenance_hash"]),
+        setup_hash=row["setup_hash"] if "setup_hash" in row.keys() else None,
         case_dir=row["case_dir"],
         job_id=row["job_id"],
         feasible=feasible,
@@ -255,6 +277,10 @@ class StudyStore:
         self._conn.execute("PRAGMA busy_timeout=30000;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
         self._conn.executescript(_SCHEMA_SQL)
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(trials);")}
+        if "setup_hash" not in cols:  # databases created before setup_hash existed
+            self._conn.execute("ALTER TABLE trials ADD COLUMN setup_hash TEXT;")
+        self._conn.executescript(_INDEX_SQL)
         self._conn.commit()
 
     def close(self) -> None:
@@ -307,6 +333,32 @@ class StudyStore:
         ).fetchone()
         return _row_to_record(row) if row is not None else None
 
+    def find_same_setup(
+        self,
+        study_name: str,
+        *,
+        stage: str,
+        fidelity: str,
+        design_hash: str,
+        setup_hash: str,
+    ) -> TrialRecord | None:
+        """Latest finished or live trial of the same design and setup, from any code version.
+
+        Rows written before ``setup_hash`` existed (NULL) match on design and fidelity alone.
+        ``CFD_FAILED`` rows are not matched, so a failure under older code is retried.
+        """
+        row = self._conn.execute(
+            """
+            SELECT * FROM trials
+            WHERE study_name = ? AND stage = ? AND fidelity = ? AND design_hash = ?
+              AND (setup_hash = ? OR setup_hash IS NULL)
+              AND state IN ('COMPLETE', 'RUNNING', 'PENDING')
+            ORDER BY trial_id DESC LIMIT 1
+            """,
+            (study_name, stage, fidelity, design_hash, setup_hash),
+        ).fetchone()
+        return _row_to_record(row) if row is not None else None
+
     def create_trial(
         self,
         *,
@@ -323,15 +375,16 @@ class StudyStore:
         feasible: bool | None = None,
         infeasible_reason: str | None = None,
         metrics: dict[str, Any] | None = None,
+        setup_hash: str | None = None,
     ) -> TrialRecord:
         now = time.time()
         cur = self._conn.execute(
             """
             INSERT INTO trials (
                 study_name, stage, fidelity, state, sampler, params_json,
-                design_hash, provenance_hash, case_dir, job_id, feasible,
+                design_hash, provenance_hash, setup_hash, case_dir, job_id, feasible,
                 infeasible_reason, metrics_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 study_name,
@@ -342,6 +395,7 @@ class StudyStore:
                 json.dumps(params, sort_keys=True),
                 design_hash,
                 provenance_hash,
+                setup_hash,
                 case_dir,
                 job_id,
                 None if feasible is None else int(feasible),

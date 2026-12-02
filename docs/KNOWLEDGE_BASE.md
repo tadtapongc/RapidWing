@@ -186,7 +186,7 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 | `cfd/evaluator.py` | `evaluate_trial` → `TrialResult`. `compute_series_stats` gives `(mean, std_pct, drift_pct, sem)` with a lag-1 autocorrelation effective sample size. |
 | `cfd/runner.py` | `CaseRunner` ABC: `submit` → `RunHandle`, `poll` → `RunResult` or `None` while running, `cancel`, `wait`, and `reattach(case_dir, job_id)` → `RunHandle`, or `None` if jobs can't be tracked across processes. |
 | `cfd/screen_2d.py` | Stage 0 2D Gmsh + `simpleFoam` cases and `lift_2d_bounds_to_3d` (adds an upper AoA margin, CLI default 8°). |
-| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance`. `discard_trial` deletes a row that never produced a verdict. |
+| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance` (plus `find_same_setup` for verify/multipoint). `discard_trial` deletes a row that never produced a verdict. |
 | `optimize/objectives.py` | `pareto_front`, `compute_hypervolume_2d`, `lap_time_score` (`J = DF − k·Drag`), `select_top_k_for_verification`, `fidelity_rank_correlation`. |
 | `optimize/report.py` | `generate_study_report` → `<run>/report/` containing `report.md`, `pareto.csv`, `all_trials.csv`, `pareto_iso_laptime.svg`, `summary.json` and `winners/`. |
 
@@ -280,8 +280,15 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 - **Provenance hash:**
   - Each trial is hashed from the design, the CFD config, the fidelity, and the git SHAs of
     RapidWing and RapidFOAM (`detect_repo_shas`).
-  - A new commit in either repo changes the hash, so a resumed study will re-run designs it
-    has already evaluated. Commit or stash before resuming if that matters.
+  - A new commit in either repo changes the hash. For exploration that means a resumed study
+    will re-run designs it has already evaluated.
+  - Verify and multipoint trials also store a `setup_hash` (`compute_setup_hash`: design,
+    CFD config and fidelity, no SHAs). `OptimizationDriver._find_existing` falls back to
+    `StudyStore.find_same_setup` for those stages, so restarting after a commit reuses their
+    `COMPLETE`/`RUNNING` runs instead of repeating them (~1 day each at standard). Rows from
+    before the column existed (NULL) match on design and fidelity alone. `CFD_FAILED` rows are
+    not matched across commits, so new code retries them. A CFD config change still forces
+    new runs. The column is added to old databases when `StudyStore` opens them.
 - **SQLite on NFS:** the store uses `journal_mode=DELETE`, `synchronous=FULL` and
   `busy_timeout=30000`. Never switch it to WAL, because `study.db` lives on shared cluster
   filesystems. Only one optimizer may write to a DB.
