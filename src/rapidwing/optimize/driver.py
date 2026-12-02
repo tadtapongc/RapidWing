@@ -948,13 +948,10 @@ class OptimizationDriver:
         stage_name = f"multipoint_{mode}"
         ver_fidelity = fidelity or self.study.cfd.verify_fidelity
 
-        # Finish off-design runs an interrupted earlier process left behind, so the
-        # provenance lookup below finds their final records instead of stale RUNNING rows.
-        recovered = self._recover_orphans(stage_name)
-        while recovered:
-            self._collect_finished(recovered)
-            if recovered:
-                time.sleep(self.poll_interval_s)
+        # Off-design runs an interrupted earlier process left running are polled with the
+        # new ones; their provenance lookup below finds them, so they are not resubmitted.
+        max_conc = max(1, self.study.optimization.max_concurrent)
+        active = self._recover_orphans(stage_name)
 
         # Prefer already-verified Stage 2 trials as nominal baseline, else Stage 1 Pareto winners
         verify_trials = [
@@ -972,73 +969,44 @@ class OptimizationDriver:
                 min_downforce_N=self.study.optimization.min_downforce_N,
             )
 
-        reports: list[dict[str, Any]] = []
-        for nom in nominals:
-            base_design = self.study.build_design(nom.params, name=f"mp_{nom.trial_id:04d}")
-            if mode == "drs":
-                off_design = apply_drs_open(base_design, open_aoa_deg=drs_open_aoa_deg)
-                c_cfg = drs_open_constraints(self.study.constraints)
-            else:
-                off_design = apply_braking_dive(base_design, dive_mm=dive_mm, pitch_deg=dive_pitch_deg)
-                c_cfg = self.study.constraints
+        # One off-design case per nominal, run up to ``max_concurrent`` at a time like
+        # verification (each standard-fidelity case can take a day on 16 ranks).
+        off_trial_ids: list[int | None] = [None] * len(nominals)
+        queue: list[int] = list(range(len(nominals)))
+        while queue or active:
+            if active:
+                self._collect_finished(active)
 
-            prov_hash = compute_provenance_hash(
-                off_design,
-                self.study.cfd,
-                fidelity=ver_fidelity,
-                rapidwing_sha=self.rw_sha,
-                rapidfoam_sha=self.rf_sha,
-            )
-            existing = self.store.find_by_provenance(
-                self.study.study_name, prov_hash, stage=stage_name, fidelity=ver_fidelity
-            )
-            if existing is not None:
-                off_rec = existing
-            else:
-                geom = build_wing_geometry(off_design)
-                vres = validate_wing_geometry(geom, c_cfg)
-                if not vres.valid:
-                    off_rec = self.store.create_trial(
-                        study_name=self.study.study_name,
-                        stage=stage_name,
-                        fidelity=ver_fidelity,
-                        state="GEO_INFEASIBLE",
-                        sampler=f"multipoint_{mode}",
-                        params=nom.params,
-                        design_hash=off_design.content_hash(),
-                        provenance_hash=prov_hash,
-                        feasible=False,
-                        infeasible_reason=vres.summary,
-                    )
+            while queue and len(active) < max_conc:
+                idx = queue.pop(0)
+                nom = nominals[idx]
+                base_design = self.study.build_design(nom.params, name=f"mp_{nom.trial_id:04d}")
+                if mode == "drs":
+                    off_design = apply_drs_open(base_design, open_aoa_deg=drs_open_aoa_deg)
+                    c_cfg = drs_open_constraints(self.study.constraints)
                 else:
-                    rec = self.store.create_trial(
-                        study_name=self.study.study_name,
-                        stage=stage_name,
-                        fidelity=ver_fidelity,
-                        state="PENDING",
-                        sampler=f"multipoint_{mode}",
-                        params=nom.params,
-                        design_hash=off_design.content_hash(),
-                        provenance_hash=prov_hash,
-                    )
-                    trial_dir = self.work_dir / "trials" / f"mp_{mode}_{rec.trial_id:04d}_{ver_fidelity}"
-                    case_dir = self.case_builder_fn(off_design, self.study, trial_dir, ver_fidelity, "latest")
-                    handle = self.runner.submit(case_dir)
-                    self.store.mark_running(rec.trial_id, case_dir=str(case_dir), job_id=handle.job_id)
-                    run_res = self.runner.wait(handle, poll_interval_s=self.poll_interval_s)
-                    if run_res.state in {"COMPLETED", "FAILED"}:
-                        eval_res = self.evaluator_fn(handle.case_dir, self.study)
-                    else:
-                        eval_res = TrialResult(
-                            case_dir=str(handle.case_dir),
-                            case_name=handle.case_dir.name,
-                            status=run_res.state.lower(),
-                            usable=False,
-                            feasible=False,
-                            infeasible_reason=f"runner_{run_res.state.lower()}",
-                        )
-                    off_rec = self.store.record_cfd_result(rec.trial_id, eval_res)
+                    off_design = apply_braking_dive(base_design, dive_mm=dive_mm, pitch_deg=dive_pitch_deg)
+                    c_cfg = self.study.constraints
+                off_trial_ids[idx], submitted = self._submit_off_design(
+                    off_design,
+                    c_cfg,
+                    nom.params,
+                    stage=stage_name,
+                    mode=mode,
+                    fidelity=ver_fidelity,
+                )
+                if submitted is not None:
+                    rec, handle = submitted
+                    active[rec.trial_id] = (rec, handle)
 
+            if active:
+                time.sleep(self.poll_interval_s)
+
+        reports: list[dict[str, Any]] = []
+        for nom, off_id in zip(nominals, off_trial_ids):
+            if off_id is None:
+                continue
+            off_rec = self.store.get_trial(off_id)
             nom_res = TrialResult(
                 case_dir=nom.case_dir or "",
                 case_name=f"trial_{nom.trial_id}",
@@ -1069,3 +1037,73 @@ class OptimizationDriver:
                 }
             )
         return reports
+
+    def _submit_off_design(
+        self,
+        off_design: WingDesign,
+        constraints: Any,
+        params: dict[str, float],
+        *,
+        stage: str,
+        mode: str,
+        fidelity: str,
+    ) -> tuple[int, tuple[TrialRecord, RunHandle] | None]:
+        """Create (or find) the off-design trial and submit its case without waiting.
+
+        Returns ``(trial_id, (record, handle))`` for a new submission, or
+        ``(trial_id, None)`` when the trial already exists (finished, or re-attached
+        and being polled) or was rejected before CFD.
+        """
+        prov_hash = compute_provenance_hash(
+            off_design,
+            self.study.cfd,
+            fidelity=fidelity,
+            rapidwing_sha=self.rw_sha,
+            rapidfoam_sha=self.rf_sha,
+        )
+        existing = self.store.find_by_provenance(
+            self.study.study_name, prov_hash, stage=stage, fidelity=fidelity
+        )
+        if existing is not None:
+            return existing.trial_id, None
+
+        sampler_name = f"multipoint_{mode}"
+
+        def _reject(reason: str) -> int:
+            return self.store.create_trial(
+                study_name=self.study.study_name,
+                stage=stage,
+                fidelity=fidelity,
+                state="GEO_INFEASIBLE",
+                sampler=sampler_name,
+                params=params,
+                design_hash=off_design.content_hash(),
+                provenance_hash=prov_hash,
+                feasible=False,
+                infeasible_reason=reason,
+            ).trial_id
+
+        vres = validate_wing_geometry(build_wing_geometry(off_design), constraints)
+        if not vres.valid:
+            return _reject(vres.summary), None
+
+        rec = self.store.create_trial(
+            study_name=self.study.study_name,
+            stage=stage,
+            fidelity=fidelity,
+            state="PENDING",
+            sampler=sampler_name,
+            params=params,
+            design_hash=off_design.content_hash(),
+            provenance_hash=prov_hash,
+        )
+        trial_dir = self.work_dir / "trials" / f"mp_{mode}_{rec.trial_id:04d}_{fidelity}"
+        try:
+            case_dir = self.case_builder_fn(off_design, self.study, trial_dir, fidelity, "latest")
+        except RuntimeError as exc:
+            log.warning("Case build failed for off-design trial %d: %s", rec.trial_id, exc)
+            self.store.discard_trial(rec.trial_id)
+            return _reject(f"case_build_error({exc})"), None
+        handle = self.runner.submit(case_dir)
+        rec = self.store.mark_running(rec.trial_id, case_dir=str(case_dir), job_id=handle.job_id)
+        return rec.trial_id, (rec, handle)

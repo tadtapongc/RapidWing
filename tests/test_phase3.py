@@ -29,6 +29,7 @@ from rapidwing.geometry.multipoint import (
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.driver import OptimizationDriver
 from rapidwing.schema import StudyConfig
+from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult
 from tests.test_optimizer import MockAsyncRunner, _mock_aero_evaluator, _mock_case_builder
 
 REAR_STUDY = Path(__file__).resolve().parents[1] / "studies" / "rear_wing_3elem.json"
@@ -220,3 +221,101 @@ def test_stage0_2d_openfoam_case_and_low_ar_aoa_margin_lifter(tmp_path: Path) ->
     assert hi2 >= 56.0
     assert lo2 >= study.design_space["flap2.aoa_deg"][0]
     assert hi2 <= study.design_space["flap2.aoa_deg"][1]
+
+
+class _OverlapRunner(MockAsyncRunner):
+    """Mock runner that records how many off-design jobs were in flight at once."""
+
+    def __init__(self) -> None:
+        super().__init__(polls_to_finish=3)
+        self.live_mp: set[str] = set()
+        self.max_live_mp = 0
+
+    def submit(self, case_dir: str | Path) -> RunHandle:
+        handle = super().submit(case_dir)
+        if "mp_" in Path(case_dir).parent.name:
+            self.live_mp.add(handle.job_id)
+            self.max_live_mp = max(self.max_live_mp, len(self.live_mp))
+        return handle
+
+    def poll(self, handle: RunHandle) -> RunResult | None:
+        res = super().poll(handle)
+        if res is not None:
+            self.live_mp.discard(handle.job_id)
+        return res
+
+
+def _verified_drs_study(tmp_path: Path, runner: CaseRunner) -> tuple[StudyConfig, Path, list]:
+    base = StudyConfig.from_json(REAR_STUDY)
+    study = replace(
+        base,
+        cfd=replace(base.cfd, verify_top_k=3),
+        optimization=replace(base.optimization, warmup_sobol_trials=4, n_trials=6, max_concurrent=2),
+    )
+    run_dir = tmp_path / "rw_mp_async"
+    with _mp_driver(study, run_dir, runner) as drv:
+        drv.run_exploration(n_trials=6)
+        drv.run_verification(top_k=3)
+        nominals = [
+            t for t in drv.store.list_trials(study.study_name, stage="verify")
+            if t.state == "COMPLETE" and t.feasible
+        ][:3]
+    assert len(nominals) >= 2
+    return study, run_dir, nominals
+
+
+def _mp_driver(study: StudyConfig, run_dir: Path, runner: CaseRunner) -> OptimizationDriver:
+    return OptimizationDriver(
+        study,
+        run_dir,
+        runner,
+        sampler="scipy",
+        seed=5,
+        poll_interval_s=0.0,
+        case_builder_fn=_mock_case_builder,
+        evaluator_fn=_mock_aero_evaluator,
+    )
+
+
+def test_multipoint_runs_off_design_cases_concurrently(tmp_path: Path) -> None:
+    """Off-design cases used to run one at a time (runner.wait), ~1 day each at standard."""
+    runner = _OverlapRunner()
+    study, run_dir, nominals = _verified_drs_study(tmp_path, runner)
+    with _mp_driver(study, run_dir, runner) as drv:
+        reports = drv.run_multipoint_verification(top_k=3)
+        mp_trials = drv.store.list_trials(study.study_name, stage="multipoint_drs")
+
+    assert runner.max_live_mp == min(len(nominals), study.optimization.max_concurrent)
+    # One report per nominal, in nominal order, each with its finished off-design trial
+    assert [r["nominal_trial_id"] for r in reports] == [n.trial_id for n in nominals]
+    assert all(r["off_design_state"] == "COMPLETE" for r in reports)
+    assert len(mp_trials) == len(nominals)
+
+    # Re-running finds every off-design trial by provenance and submits nothing new
+    with _mp_driver(study, run_dir, runner) as drv:
+        again = drv.run_multipoint_verification(top_k=3)
+    assert [r["off_design_trial_id"] for r in again] == [r["off_design_trial_id"] for r in reports]
+
+
+def test_multipoint_resume_reattaches_off_design_jobs(tmp_path: Path) -> None:
+    from tests.test_optimizer import _Interrupted, _InterruptingRunner, _ReattachingRunner
+
+    study, run_dir, nominals = _verified_drs_study(tmp_path, MockAsyncRunner(polls_to_finish=1))
+    with _mp_driver(study, run_dir, _InterruptingRunner()) as drv:
+        with pytest.raises(_Interrupted):
+            drv.run_multipoint_verification(top_k=3)
+        orphans = drv.store.list_trials(study.study_name, stage="multipoint_drs", states=("RUNNING",))
+    assert len(orphans) == min(len(nominals), study.optimization.max_concurrent)
+
+    runner = _ReattachingRunner()
+    runner._counter = 1000  # keep new mock job ids distinct from the orphans'
+    with _mp_driver(study, run_dir, runner) as drv:
+        reports = drv.run_multipoint_verification(top_k=3)
+        mp_trials = drv.store.list_trials(study.study_name, stage="multipoint_drs")
+
+    assert sorted(runner.reattached) == sorted(o.job_id for o in orphans)
+    assert len(reports) == len(nominals)
+    assert all(r["off_design_state"] == "COMPLETE" for r in reports)
+    # Orphans were finished in place, not duplicated by a resubmission
+    assert len(mp_trials) == len(nominals)
+    assert {o.trial_id for o in orphans} <= {r["off_design_trial_id"] for r in reports}

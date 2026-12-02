@@ -105,7 +105,10 @@ own via `case_builder_fn` / `evaluator_fn`, which is how the tests mock CFD.
 - **Multipoint, `run_multipoint_verification()`:** off-design checks. Rear wings get
   DRS-open (`apply_drs_open`: the top flap is pivoted to 6° and the monotone-AoA rule is
   relaxed). Front wings get a braking dive (`apply_braking_dive`: −10 mm ride height,
-  +1° pitch). This stage runs one trial at a time (`runner.wait`).
+  +1° pitch). Like verification, it keeps up to `max_concurrent` off-design cases in flight
+  (`_submit_off_design` submits without waiting; `_collect_finished` polls) and returns one
+  report per nominal, in nominal order. Off-design trials are found again by provenance
+  hash, so a re-run or resume never resubmits a finished or re-attached case.
 
 Proposer selection (`build_proposer`):
 
