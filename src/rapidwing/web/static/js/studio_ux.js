@@ -246,11 +246,8 @@ const studioUX = {
         items.push({
           label: `Load Study: ${s.study_name} (${s.file})`,
           cat: 'Study',
-          run: () => {
-            const sel = document.getElementById('study-preset-select');
-            if (sel) sel.value = s.file;
-            loadStudyPreset(s.file);
-            toast(`Loaded ${s.study_name}`, 'ok');
+          run: async () => {
+            if (await switchStudy(s.file)) toast(`Loaded ${s.study_name}`, 'ok');
           },
         });
       }

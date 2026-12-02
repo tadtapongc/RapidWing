@@ -286,11 +286,9 @@ function renderStudiesArchiveTable() {
       </td>
     `;
 
-    tr.querySelector('[data-act="open"]').addEventListener('click', () => {
-      document.getElementById('study-preset-select').value = s.file;
-      loadStudyPreset(s.file);
+    tr.querySelector('[data-act="open"]').addEventListener('click', async () => {
       switchTab('tab-designer');
-      toast(`Loaded study "${s.study_name}"`, 'ok');
+      if (await switchStudy(s.file)) toast(`Loaded study "${s.study_name}"`, 'ok');
     });
 
     tr.querySelector('[data-act="dup"]').addEventListener('click', async () => {

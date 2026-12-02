@@ -442,10 +442,9 @@ class Wing3DViewer {
     }, 450);
   }
 
-  loadSTLBundle(bundle) {
-    this.init();
+  /** Remove the wing, rules box and domain box, e.g. while another study loads. */
+  clearModel() {
     if (!this.initialized) return;
-
     while (this.wingGroup.children.length > 0) {
       const ch = this.wingGroup.children[0];
       if (ch.geometry) ch.geometry.dispose();
@@ -453,9 +452,16 @@ class Wing3DViewer {
       this.wingGroup.remove(ch);
     }
     this.partMeshes.clear();
-
+    this.modelBox = null;
     if (this.rulesHelper) { this.scene.remove(this.rulesHelper); this.rulesHelper = null; }
     if (this.domainHelper) { this.scene.remove(this.domainHelper); this.domainHelper = null; }
+  }
+
+  loadSTLBundle(bundle) {
+    this.init();
+    if (!this.initialized) return;
+
+    this.clearModel();
 
     const loader = new THREE.STLLoader();
     const bbox = new THREE.Box3();

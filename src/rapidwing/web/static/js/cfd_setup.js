@@ -579,6 +579,15 @@ class CfdSetupController {
     el.textContent = `CFD: ${fid} · ${vel} m/s · ${gm} · ${np} cores · ${bc} · ${dm}`;
   }
 
+  /** Forget the plan and 3D model of the study being left (see switchStudy in app.js). */
+  clearForStudySwitch() {
+    this.lastPlan = null;
+    this.lastStlHash = null;
+    if (this.viewer) this.viewer.clearModel();
+    const alerts = document.getElementById('cfd-plan-alerts');
+    if (alerts) alerts.innerHTML = '<div class="cfd-alert-line">Loading study…</div>';
+  }
+
   async onTabActivated() {
     this.renderFromDraft();
     this.viewer.init();
@@ -596,11 +605,13 @@ class CfdSetupController {
       attitude: this.state.attitude,
     };
 
+    const gen = this.state.studyGen;
     try {
       const plan = await api('/api/cfd/plan-preview', {
         method: 'POST',
         body: JSON.stringify(body),
       });
+      if (gen !== this.state.studyGen) return;  // the study changed while this was in flight
       this.lastPlan = plan;
       this._renderPlanMetrics(plan);
       this._renderPerSurfaceTable(plan.per_surface || []);
@@ -611,6 +622,7 @@ class CfdSetupController {
           method: 'POST',
           body: JSON.stringify(body),
         });
+        if (gen !== this.state.studyGen) return;
         this.viewer.loadSTLBundle(bundle);
         this.lastStlHash = plan.design_hash;
       }
@@ -626,6 +638,7 @@ class CfdSetupController {
         this.viewer.fitView(this.viewer.focusTarget);
       }
     } catch (err) {
+      if (gen !== this.state.studyGen) return;
       const alerts = document.getElementById('cfd-plan-alerts');
       if (alerts) {
         alerts.innerHTML = `<div class="cfd-alert-line err">✗ Plan preview error: ${err.message}</div>`;
