@@ -6,7 +6,6 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pytest
@@ -24,7 +23,6 @@ from rapidwing.optimize.driver import (
 from rapidwing.optimize.objectives import (
     compute_hypervolume_2d,
     fidelity_rank_correlation,
-    lap_time_score,
     pareto_front,
     select_top_k_for_verification,
 )
@@ -231,7 +229,10 @@ def test_pareto_hypervolume_and_top_k_selection() -> None:
     assert 5 in {t.trial_id for t in top3}  # max DF extreme included
 
     # Verify rank correlation helper
-    ver = [_rec(10 + i, float(t.downforce_N) * 1.05, float(t.drag_N) * 0.96, hash_=t.design_hash) for i, t in enumerate(front)]  # type: ignore[arg-type]
+    ver = [
+        _rec(10 + i, float(t.downforce_N) * 1.05, float(t.drag_N) * 0.96, hash_=t.design_hash)  # type: ignore[arg-type]
+        for i, t in enumerate(front)
+    ]
     corr = fidelity_rank_correlation(front, ver)
     assert corr["n_pairs"] == 4
     assert corr["spearman_downforce"] == pytest.approx(1.0)
@@ -724,10 +725,16 @@ def test_find_same_setup_rules_and_legacy_database(tmp_path: Path) -> None:
 
         kw = dict(study_name="s", stage="verify", fidelity="standard", sampler="x", params={})
         store.create_trial(state="CFD_FAILED", design_hash="D2", provenance_hash="P1", setup_hash="S2", **kw)
-        assert store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D2", setup_hash="S2") is None
+        assert (
+            store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D2", setup_hash="S2")
+            is None
+        )
 
         done = store.create_trial(state="COMPLETE", design_hash="D3", provenance_hash="P2", setup_hash="S3", **kw)
         found = store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D3", setup_hash="S3")
         assert found is not None and found.trial_id == done.trial_id
-        assert store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D3", setup_hash="other") is None
+        assert (
+            store.find_same_setup("s", stage="verify", fidelity="standard", design_hash="D3", setup_hash="other")
+            is None
+        )
         assert store.journal_mode == "DELETE"

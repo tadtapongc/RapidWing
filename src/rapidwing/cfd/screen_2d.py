@@ -201,7 +201,9 @@ def write_2d_openfoam_case(
     elem_u_block = "\n".join(f"    {n} {{ type noSlip; }}" for n in elem_names)
     elem_p_block = "\n".join(f"    {n} {{ type zeroGradient; }}" for n in elem_names)
     elem_k_block = "\n".join(f"    {n} {{ type kqRWallFunction; value uniform {k_val:.6e}; }}" for n in elem_names)
-    elem_w_block = "\n".join(f"    {n} {{ type omegaWallFunction; value uniform {omega_val:.6e}; }}" for n in elem_names)
+    elem_w_block = "\n".join(
+        f"    {n} {{ type omegaWallFunction; value uniform {omega_val:.6e}; }}" for n in elem_names
+    )
     elem_nut_block = "\n".join(f"    {n} {{ type nutUSpaldingWallFunction; value uniform 0; }}" for n in elem_names)
 
     (base / "0" / "U").write_text(

@@ -284,7 +284,7 @@ class SshSlurmRunner(CaseRunner):
 
     def _upload_case_dir(self, local_dir: Path, remote_dir: str) -> None:
         self.ssh.ensure_remote_dir(remote_dir)
-        for root, dirs, files in os.walk(local_dir):
+        for root, _dirs, files in os.walk(local_dir):
             rel = Path(root).relative_to(local_dir)
             r_sub = remote_dir if str(rel) == "." else f"{remote_dir}/{rel.as_posix()}"
             self.ssh.ensure_remote_dir(r_sub)

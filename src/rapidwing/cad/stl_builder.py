@@ -17,7 +17,6 @@ import numpy as np
 from rapidwing.geometry.section import ensure_ccw, polygon_signed_area
 from rapidwing.schema import WingGeometry
 
-
 # Floor on OpenFOAM's surfaceCheck triangle quality for STLs sent to CFD. Near-collinear
 # triangles (quality ~1e-16) make surfaceCheck report false self-intersections and RapidFOAM
 # then marks the case unusable. Zipper-capped parts stay above ~1e-5; old ear-clipped caps

@@ -8,7 +8,6 @@ from typing import Any, Mapping
 
 from rapidwing.schema import CfdConfig, WingDesign
 
-
 _FIDELITY_PADDING: dict[str, tuple[float, float, float, float]] = {
     # (upstream, downstream, lateral, top/bottom) matching RapidFOAM compute_domain_box
     "fast": (3.0, 6.0, 3.0, 3.0),
@@ -247,7 +246,8 @@ def build_rapidfoam_config(
         solver_cfg.setdefault("reconstruct", "latest")
     # Robustness defaults:
     # - Keep only 1 time directory per rank during exploration (reconstruct="none") to halve HPC disk usage.
-    # - Give fast trials a 1000-iter ceiling (early-stop convergence monitor still stops clean trials at ~450-650 iters).
+    # - Give fast trials a 1000-iter ceiling (the early-stop convergence monitor still stops
+    #   clean trials at ~450-650 iters).
     if solver_cfg.get("reconstruct") == "none":
         solver_cfg.setdefault("purge_write", 1)
     if resolved_fidelity == "fast":

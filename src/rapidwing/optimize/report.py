@@ -104,7 +104,11 @@ def _render_pareto_svg(
         )
 
     # Iso-lap-time lines J = DF - k * Drag => DF = J + k * Drag
-    j_vals = [lap_time_score(float(t.downforce_N), float(t.drag_N), drag_weight_k) for t in all_pts if t.downforce_N is not None and t.drag_N is not None]
+    j_vals = [
+        lap_time_score(float(t.downforce_N), float(t.drag_N), drag_weight_k)
+        for t in all_pts
+        if t.downforce_N is not None and t.drag_N is not None
+    ]
     j_min, j_max = min(j_vals), max(j_vals)
     j_span = max(j_max - j_min, 10.0)
     for step_i in range(6):
@@ -179,14 +183,17 @@ def _render_pareto_svg(
 
     # Legend
     lx, ly = pad_l + 14, pad_t + 18
+    legend_font = 'font-family="sans-serif" font-size="11" fill="#111827"'
     elems.extend([
-        f'<rect x="{lx-8}" y="{ly-12}" width="215" height="62" rx="4" fill="#ffffff" fill-opacity="0.9" stroke="#d1d5db"/>',
+        f'<rect x="{lx-8}" y="{ly-12}" width="215" height="62" rx="4" '
+        'fill="#ffffff" fill-opacity="0.9" stroke="#d1d5db"/>',
         f'<circle cx="{lx+4}" cy="{ly}" r="4.2" fill="#60a5fa" stroke="#1d4ed8"/>',
-        f'<text x="{lx+16}" y="{ly+4}" font-family="sans-serif" font-size="11" fill="#111827">Explore Feasible ({len(explore_feasible)})</text>',
+        f'<text x="{lx+16}" y="{ly+4}" {legend_font}>Explore Feasible ({len(explore_feasible)})</text>',
         f'<circle cx="{lx+4}" cy="{ly+19}" r="5" fill="#ef4444" stroke="#7f1d1d"/>',
-        f'<text x="{lx+16}" y="{ly+23}" font-family="sans-serif" font-size="11" fill="#111827">Pareto Frontier ({len(front)})</text>',
-        f'<polygon points="{lx+4},{ly+33} {lx+10},{ly+39} {lx+4},{ly+45} {lx-2},{ly+39}" fill="#10b981" stroke="#065f46"/>',
-        f'<text x="{lx+16}" y="{ly+43}" font-family="sans-serif" font-size="11" fill="#111827">Stage 2 Verified ({len(verify_feasible)})</text>',
+        f'<text x="{lx+16}" y="{ly+23}" {legend_font}>Pareto Frontier ({len(front)})</text>',
+        f'<polygon points="{lx+4},{ly+33} {lx+10},{ly+39} {lx+4},{ly+45} {lx-2},{ly+39}" '
+        'fill="#10b981" stroke="#065f46"/>',
+        f'<text x="{lx+16}" y="{ly+43}" {legend_font}>Stage 2 Verified ({len(verify_feasible)})</text>',
     ])
 
     elems.append("</svg>\n")
@@ -339,7 +346,12 @@ def generate_study_report(
 
     if front:
         md_lines.extend(["", "## Discipline Winners (Iso-Lap-Time `J = DF - k * Drag`)", ""])
-        for label, kw in (("Skidpad (k=0.5)", 0.5), (f"Study Target (k={k_weight:g})", k_weight), ("Endurance (k=3.0)", 3.0)):
+        disciplines = (
+            ("Skidpad (k=0.5)", 0.5),
+            (f"Study Target (k={k_weight:g})", k_weight),
+            ("Endurance (k=3.0)", 3.0),
+        )
+        for label, kw in disciplines:
             best = max(front, key=lambda t: lap_time_score(float(t.downforce_N), float(t.drag_N), kw))  # type: ignore[arg-type]
             md_lines.append(
                 f"- **{label}:** Trial `{best.trial_id}` — "

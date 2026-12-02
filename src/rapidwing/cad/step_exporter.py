@@ -25,7 +25,7 @@ def build123d_available() -> bool:
 
 def _section_face_build123d(sec: ElementSection2D, x_pos: float):
     """Build a smooth NURBS Face at plane ``x = x_pos`` in world ``(x, y, z)``."""
-    from build123d import Edge, Face, Line, Spline, Wire
+    from build123d import Face, Line, Spline, Wire
 
     # Downsample slightly for clean NURBS interpolation (still <0.02 mm accurate)
     u_pts = sec.upper_zy
