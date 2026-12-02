@@ -12,9 +12,13 @@ The image holds third-party libraries only. RapidWing and RapidFOAM are mounted 
 host checkouts through ``PYTHONPATH``, so code changes need no image rebuild.
 
 Select an image with ``--container PATH`` or the ``RAPIDWING_CONTAINER`` environment
-variable. ``PATH`` is a ``.sif`` file or, faster on this cluster, an unpacked sandbox
-directory (``apptainer build --sandbox``): without squashfuse, every run of a ``.sif``
-unpacks the whole image first.
+variable. ``RAPIDWING_APPTAINER`` names the ``apptainer`` executable when it is not on ``PATH``
+(on the eScience cluster, login node frontend-01 lacks it: use
+``/work/utils/apptainer/app/bin/apptainer``).
+
+``PATH`` is a ``.sif`` file or, faster on this cluster, an unpacked sandbox directory
+(``apptainer build --sandbox``): without squashfuse, every run of a ``.sif`` unpacks the
+whole image first (measured: 67 s per call against 2 s from a sandbox).
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ENV_VAR = "RAPIDWING_CONTAINER"
+APPTAINER_ENV_VAR = "RAPIDWING_APPTAINER"
 WORKER = "rapidwing.optimize.container_worker"
 
 
@@ -62,9 +67,21 @@ class ContainerEnv:
 
     @classmethod
     def resolve(cls, value: str | None = None) -> ContainerEnv | None:
-        """Use ``value`` (e.g. ``--container``), else ``$RAPIDWING_CONTAINER``, else no container."""
+        """Use ``value`` (e.g. ``--container``), else ``$RAPIDWING_CONTAINER``, else no container.
+
+        The executable is ``$RAPIDWING_APPTAINER`` if set, else ``apptainer`` from ``PATH``.
+        """
         image = (value or os.environ.get(ENV_VAR) or "").strip()
-        return cls(image=image) if image else None
+        if not image:
+            return None
+        if image.lower().endswith(".sif"):
+            log.warning(
+                "Container %s is a .sif file. Without squashfuse (as on the eScience cluster) Apptainer "
+                "unpacks the whole image on every call; unpack it once with `apptainer build --sandbox "
+                "DIR %s` and use DIR instead.", image, image,
+            )
+        apptainer = os.environ.get(APPTAINER_ENV_VAR, "").strip() or "apptainer"
+        return cls(image=image, apptainer=apptainer)
 
     def source_dirs(self) -> list[str]:
         """Host directories holding the rapidwing and rapidfoam packages (mounted into the image)."""
@@ -90,7 +107,8 @@ class ContainerEnv:
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ContainerError(f"could not run {cmd[0]!r} in {self.image}: {exc}") from exc
+            hint = f" (set {APPTAINER_ENV_VAR} to the apptainer executable)" if isinstance(exc, OSError) else ""
+            raise ContainerError(f"could not run {cmd[0]!r} for {self.image}: {exc}{hint}") from exc
         if proc.returncode != 0:
             tail = "\n".join((proc.stderr or proc.stdout).strip().splitlines()[-15:])
             raise ContainerError(f"container command failed (exit {proc.returncode}): {' '.join(args)}\n{tail}")

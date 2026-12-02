@@ -14,7 +14,13 @@ from typing import Sequence
 
 import pytest
 
-from rapidwing.optimize.container import ENV_VAR, ContainerEnv, ContainerError, export_step_in_container
+from rapidwing.optimize.container import (
+    APPTAINER_ENV_VAR,
+    ENV_VAR,
+    ContainerEnv,
+    ContainerError,
+    export_step_in_container,
+)
 from rapidwing.optimize.driver import (
     ContainerProposer,
     DesignSpaceCodec,
@@ -80,6 +86,22 @@ def test_resolve_prefers_argument_then_environment(monkeypatch: pytest.MonkeyPat
     assert ContainerEnv.resolve("/other/sandbox") == ContainerEnv(image="/other/sandbox")
     monkeypatch.setenv(ENV_VAR, "  ")
     assert ContainerEnv.resolve(None) is None
+    monkeypatch.setenv(APPTAINER_ENV_VAR, "/opt/apptainer/bin/apptainer")
+    assert ContainerEnv.resolve("/x").apptainer == "/opt/apptainer/bin/apptainer"
+
+
+def test_missing_apptainer_names_the_setting() -> None:
+    env = ContainerEnv(image="/x", apptainer="rapidwing-no-such-apptainer")
+    with pytest.raises(ContainerError, match=APPTAINER_ENV_VAR):
+        env.run(["-c", "pass"])
+
+
+def test_resolve_warns_about_sif_files(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING", logger="rapidwing.optimize.container"):
+        ContainerEnv.resolve("/work/containers/rapidwing-env")
+        assert not caplog.records
+        ContainerEnv.resolve("/work/containers/rapidwing-env.sif")
+    assert "build --sandbox" in caplog.text
 
 
 def test_command_isolates_host_environment_and_mounts_sources() -> None:
