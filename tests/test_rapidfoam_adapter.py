@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from rapidwing.cad.stl_builder import export_wing_stls
-from rapidwing.cfd.evaluator import compute_series_stats, evaluate_trial
+from rapidwing.cfd.evaluator import _unusable_reason, compute_series_stats, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import (
     build_rapidfoam_config,
     estimate_slurm_walltime,
@@ -252,6 +252,55 @@ def test_evaluator_drift_limit_cycle_and_divergence_gate(tmp_path: Path) -> None
     _write_mock_case(div_dir, force_rows=lc_rows[:50], monitor_status={"status": "diverged"})
     res_div = evaluate_trial(div_dir)
     assert not res_div.feasible
+
+
+def test_unusable_reason_names_the_actual_cause() -> None:
+    # Regression: converged cases rejected for a self-intersecting STL were labelled only
+    # "unusable_case(status=converged)", which read like a solver problem.
+    summary = {
+        "forces": {"available": True, "drag_N": 50.0, "downforce_N": 150.0},
+        "mesh": {"fatal_issues": []},
+        "surface": {"available": True, "ok": False, "issues": ["surface is self-intersecting at 5 location(s)"]},
+    }
+    assert _unusable_reason(summary, "converged") == (
+        "unusable_case(status=converged): surface: surface is self-intersecting at 5 location(s)"
+    )
+
+    summary = {
+        "forces": {"available": False},
+        "mesh": {"fatal_issues": ["non-positive min cell volume (-1e-12)"]},
+        "surface": {"available": False},
+    }
+    assert _unusable_reason(summary, "no_data") == (
+        "unusable_case(status=no_data): no force data | mesh: non-positive min cell volume (-1e-12)"
+    )
+
+    # Nothing to name: keep the bare label.
+    assert _unusable_reason({}, "incomplete") == "unusable_case(status=incomplete): no force data"
+
+
+@pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
+def test_evaluator_reports_surface_rejection(tmp_path: Path) -> None:
+    rows = [(i + 1, 25.0, 75.0) for i in range(250)]
+    case_dir = tmp_path / "case_self_intersecting"
+    _write_mock_case(case_dir, force_rows=rows, monitor_status={"status": "converged"})
+
+    from rapidwing.cfd import evaluator as ev
+
+    real = ev.evaluate_rapidfoam_case
+
+    def _with_bad_surface(base, config_path=None):
+        summary = real(base, config_path=config_path)
+        summary["usable"] = False
+        summary["surface"] = {"available": True, "ok": False, "verdict": "bad",
+                              "issues": ["surface is self-intersecting at 4 location(s)"]}
+        return summary
+
+    with patch.object(ev, "evaluate_rapidfoam_case", _with_bad_surface):
+        res = evaluate_trial(case_dir)
+    assert not res.feasible
+    assert res.infeasible_reason is not None
+    assert "self-intersecting at 4 location(s)" in res.infeasible_reason
 
 
 def test_slurm_runner_auto_retries_once_on_node_fail(tmp_path: Path) -> None:

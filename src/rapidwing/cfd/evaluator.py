@@ -189,6 +189,30 @@ def _read_cm_and_cop_z(
     return cm_val, cop_z
 
 
+def _unusable_reason(summary: dict[str, Any], status: str) -> str:
+    """Say why RapidFOAM rated a case unusable, e.g. ``unusable_case(status=converged): surface: ...``.
+
+    RapidFOAM's ``usable`` flag folds together missing forces, fatal mesh defects and a failed
+    surface check. A converged case rejected for its geometry must not read like a solver problem.
+    """
+    causes: list[str] = []
+    if status == "diverged":
+        causes.append("solver diverged")
+    forces = summary.get("forces") or {}
+    if not forces.get("available") or forces.get("drag_N") is None or forces.get("downforce_N") is None:
+        causes.append("no force data")
+    mesh = summary.get("mesh") or {}
+    fatal = [str(x) for x in (mesh.get("fatal_issues") or [])]
+    if fatal:
+        causes.append("mesh: " + "; ".join(fatal))
+    surface = summary.get("surface") or {}
+    if surface.get("available") and not surface.get("ok"):
+        issues = [str(x) for x in (surface.get("issues") or [])]
+        causes.append("surface: " + ("; ".join(issues) if issues else f"verdict {surface.get('verdict', 'bad')}"))
+    base = f"unusable_case(status={status})"
+    return f"{base}: {' | '.join(causes)}" if causes else base
+
+
 def evaluate_trial(
     case_dir: str | Path,
     *,
@@ -252,7 +276,7 @@ def evaluate_trial(
     feasible = False
     reason: str | None = None
     if not usable:
-        reason = f"unusable_case(status={status})"
+        reason = _unusable_reason(summary, status)
     elif status == "diverged":
         reason = "solver_diverged"
     elif status == "converged":
