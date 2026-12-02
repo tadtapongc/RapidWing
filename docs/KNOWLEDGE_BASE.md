@@ -172,7 +172,11 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   `ContainerProposer` raises on any failure, and the worker refuses when BoTorch can't import
   in the image, rather than letting a silent fallback be recorded as `qlognehvi@container`.
   Use an unpacked sandbox (`apptainer build --sandbox`), not a `.sif`: the cluster has no
-  squashfuse, so a `.sif` is unpacked on every call.
+  squashfuse, so a `.sif` is unpacked on every call (measured 67 s per call vs 2 s; `resolve`
+  warns on `.sif`). `RAPIDWING_APPTAINER` names the executable, because login node frontend-01
+  has none on `PATH` (`/work/utils/apptainer/app/bin/apptainer` works on all three).
+  Measured on frontend-01 with 48 trials of history (2026-12-03): image check 25 s once,
+  a 2-candidate qLogNEHVI proposal 43 s, a STEP export 18 s.
 
 ### 3.5 Web Studio (`web/`)
 
