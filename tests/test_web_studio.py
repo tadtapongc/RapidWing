@@ -572,3 +572,65 @@ def test_rapidfoam_saved_password_is_reused_but_not_exposed(tmp_path, monkeypatc
     assert public["has_saved_password"] is True
     assert "rf-test-value" not in str(public)
     assert st.saved_cluster_password("h", "u") == "rf-test-value"
+
+
+class _RecordingSSH(_FakeSSH):
+    """Records remote commands; answers the sampler check like a cluster with the image set up."""
+
+    def __init__(self, reply: str = "") -> None:
+        super().__init__()
+        self.commands: list[str] = []
+        self.reply = reply
+
+    def ensure_remote_dir(self, path):
+        pass
+
+    def upload_text(self, text, path):
+        pass
+
+    def run_command(self, cmd, timeout=None):
+        self.commands.append(cmd)
+        return 0, self.reply or "12345\n", ""
+
+
+def _connected_cluster(monkeypatch, ssh):
+    from rapidwing.web import state as state_mod
+
+    st = state_mod.studio_state
+    monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: True))
+    monkeypatch.setattr(st, "get_ssh_client", lambda: ssh)
+    monkeypatch.setattr(st, "remote_rapidwing_root", "/work/home/u/RapidWing")
+    return st
+
+
+def test_detached_launch_keeps_the_chosen_sampler(monkeypatch) -> None:
+    # Regression: the Studio used to replace qlognehvi with optuna for HPC launches.
+    from rapidwing.web.routers.runs import StartOptimizeRequest, start_optimize
+
+    assert StartOptimizeRequest().sampler == "auto"
+    ssh = _RecordingSSH()
+    _connected_cluster(monkeypatch, ssh)
+    start_optimize(StartOptimizeRequest(sampler="qlognehvi", out_name="t_sampler", verify=False, multipoint=False))
+    launch = ssh.commands[-1]
+    assert "'--sampler', 'qlognehvi'" in launch
+    assert "optuna" not in launch
+
+
+def test_sampler_check_reports_what_the_cluster_will_use(monkeypatch) -> None:
+    import json
+
+    from rapidwing.web.routers.runs import check_sampler
+
+    reply = {"requested": "auto", "proposer": "qlognehvi@container", "label": "BoTorch qLogNEHVI (image)",
+             "best": True, "botorch_native": False, "optuna": True, "container": "/work/c/rw-env", "hint": None}
+    ssh = _RecordingSSH(reply="some module noise\n" + json.dumps(reply) + "\n")
+    _connected_cluster(monkeypatch, ssh)
+    out = check_sampler(mode="remote_detached", sampler="auto")
+    assert out["where"] == "the cluster" and out["best"] is True
+    assert "describe_sampler('auto'" in ssh.commands[-1]
+
+    local = check_sampler(mode="local_run", sampler="scipy")
+    assert local["where"] == "this computer" and local["proposer"] == "scipy_hvi"
+
+    with pytest.raises(Exception, match="Unknown sampler"):
+        check_sampler(mode="local_run", sampler="nsga2")

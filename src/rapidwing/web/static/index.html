@@ -1007,18 +1007,24 @@
                   <label>Execution Mode</label>
                   <select id="opt-mode">
                     <option value="remote_detached" selected>Detached on HPC (Recommended)</option>
-                    <option value="local_ssh">Local Workstation BoTorch &rarr; SSH SLURM</option>
+                    <option value="local_ssh">Optimizer on this computer &rarr; SSH SLURM</option>
                     <option value="local_run">Local Machine Only</option>
                   </select>
                 </div>
                 <div class="form-field">
                   <label>Sampler</label>
                   <select id="opt-sampler">
-                    <option value="optuna" selected>Optuna (HPC pure-Python)</option>
-                    <option value="qlognehvi">BoTorch qLogNEHVI (Workstation)</option>
-                    <option value="auto">Auto</option>
-                    <option value="scipy">SciPy RBF-HVI Fallback</option>
+                    <option value="auto" selected>Auto (best available)</option>
+                    <option value="qlognehvi">BoTorch qLogNEHVI</option>
+                    <option value="optuna">Optuna TPE</option>
+                    <option value="scipy">SciPy RBF surrogate</option>
                   </select>
+                  <span class="field-hint">Auto picks BoTorch qLogNEHVI (on the cluster, inside the Apptainer image),
+                    then Optuna TPE, then SciPy, whichever runs where the optimizer runs.</span>
+                  <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:4px;">
+                    <button type="button" class="btn btn-secondary btn-xs" id="btn-check-sampler">Check which method runs</button>
+                    <span id="opt-sampler-status" class="field-hint"></span>
+                  </div>
                 </div>
                 <div class="form-field">
                   <label>Max Concurrent SLURM Slots</label>
