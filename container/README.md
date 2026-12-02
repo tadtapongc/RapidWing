@@ -54,6 +54,13 @@ apptainer exec --cleanenv --env PYTHONPATH=$PWD/src --bind $PWD \
   /work/home/$USER/containers/rapidwing-env python3 container/smoke_test.py
 ```
 
+On the cluster one call (importing torch and BoTorch) took 2 s from the sandbox and 67 s
+from the `.sif` (frontend-03, 2026-12-03). RapidWing warns if you give it a `.sif`.
+
+The `chula` login lands on frontend-01, -02 or -03 at random. Only -02 and -03 have
+`apptainer` on `PATH`. On -01, call `/work/utils/apptainer/app/bin/apptainer`, which works
+there.
+
 To update later, pull and build the sandbox again under a new name, then point
 `RAPIDWING_CONTAINER` at it. Don't overwrite a sandbox that a running study is using.
 
@@ -64,6 +71,7 @@ environment variable:
 
 ```bash
 export RAPIDWING_CONTAINER=/work/home/$USER/containers/rapidwing-env
+export RAPIDWING_APPTAINER=/work/utils/apptainer/app/bin/apptainer   # works on every login node
 python -m rapidwing.cli optimize studies/rear_wing_3elem.json --out runs/my_study --sampler qlognehvi --export-step
 python -m rapidwing.cli export studies/rear_wing_3elem.json --step wing.step --set flap1.aoa_deg=30
 ```
