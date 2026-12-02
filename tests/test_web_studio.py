@@ -483,3 +483,81 @@ def test_cluster_root_stays_posix_on_windows(tmp_path, monkeypatch) -> None:
         lambda: {"host": "h", "remote_repo_path": "/work/home/u/Rapidamente/cfd/RapidFOAM"},
     )
     assert state_mod.studio_state.load_saved_cluster_config()["remote_rapidwing_root"] == posix
+
+
+class _FakeSSH:
+    """Records what the connect route passes to the SSH client."""
+
+    host = "h"
+    port = 22
+    username = "u"
+    is_connected = True
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def connect(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"ok": True}
+
+
+def _isolate_cluster_config(tmp_path, monkeypatch, rapidfoam_cfg=None):
+    from rapidwing.web import state as state_mod
+    import rapidfoam.web.state as rf_state
+
+    cfg_file = tmp_path / ".rapidwing_cluster.json"
+    monkeypatch.setattr(state_mod, "CLUSTER_CONFIG_FILE", cfg_file)
+    monkeypatch.setattr(rf_state, "get_saved_cluster_config", lambda: dict(rapidfoam_cfg or {}))
+    return state_mod.studio_state, cfg_file
+
+
+def test_saved_cluster_password_round_trip(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.credentials import dpapi_available
+
+    st, cfg_file = _isolate_cluster_config(tmp_path, monkeypatch)
+    secret = "unit-test-value-42"
+    st.save_cluster_config(
+        host="h", port=22, username="u", remote_rapidwing_root="/r", password=secret, save_password=True
+    )
+    if dpapi_available():
+        assert secret not in cfg_file.read_text(encoding="utf-8")  # encrypted at rest on Windows
+    assert st.saved_cluster_password("h", "u") == secret
+    assert st.saved_cluster_password("h", "someone-else") is None
+
+    public = st.load_saved_cluster_config()
+    assert public["has_saved_password"] is True and public["save_password"] is True
+    assert "password" not in public and "password_dpapi" not in public
+
+    # Unticking "remember" and connecting again forgets it.
+    st.save_cluster_config(
+        host="h", port=22, username="u", remote_rapidwing_root="/r", password=secret, save_password=False
+    )
+    assert st.saved_cluster_password("h", "u") is None
+    assert st.load_saved_cluster_config()["has_saved_password"] is False
+
+
+def test_connect_uses_saved_password_and_never_returns_it(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster as cluster_router
+
+    st, _ = _isolate_cluster_config(tmp_path, monkeypatch)
+    fake = _FakeSSH()
+    monkeypatch.setattr(st, "get_ssh_client", lambda: fake)
+    req = cluster_router.ClusterConnectRequest
+    cluster_router.connect_cluster(req(host="h", username="u", password="typed-once", remote_rapidwing_root="/r"))
+    assert fake.calls[-1]["password"] == "typed-once"
+
+    # Next time the field is blank: the saved password is used.
+    cluster_router.connect_cluster(req(host="h", username="u", password=None, remote_rapidwing_root="/r"))
+    assert fake.calls[-1]["password"] == "typed-once"
+    assert "typed-once" not in str(cluster_router.get_saved_config())
+
+
+def test_rapidfoam_saved_password_is_reused_but_not_exposed(tmp_path, monkeypatch) -> None:
+    st, _ = _isolate_cluster_config(
+        tmp_path, monkeypatch,
+        rapidfoam_cfg={"host": "h", "username": "u", "password": "rf-test-value", "remote_repo_path": "/x/RapidFOAM"},
+    )
+    public = st.load_saved_cluster_config()
+    assert public["has_saved_password"] is True
+    assert "rf-test-value" not in str(public)
+    assert st.saved_cluster_password("h", "u") == "rf-test-value"

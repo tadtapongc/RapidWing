@@ -1523,8 +1523,14 @@
           </div>
           <div class="form-field">
             <label>Password (or blank for SSH key)</label>
-            <input type="password" id="ssh-pass" placeholder="••••••••">
+            <input type="password" id="ssh-pass" placeholder="••••••••" autocomplete="current-password">
+            <span class="muted" id="ssh-saved-pw-hint" style="display:none; color:var(--accent-cyan); font-size:10.5px;">✓ Saved password available — leave blank to use it</span>
           </div>
+        </div>
+        <div class="form-field">
+          <label title="Encrypted for your Windows user and kept in .rapidwing_cluster.json (gitignored). Untick and connect to forget it.">
+            <input type="checkbox" id="ssh-save-pass" checked> Remember password on this computer
+          </label>
         </div>
         <div class="form-field">
           <label>SSH Private Key Path (optional)</label>

@@ -21,6 +21,7 @@ class ClusterConnectRequest(BaseModel):
     key_path: str | None = None
     port: int = 22
     remote_rapidwing_root: str = ""
+    save_password: bool = True
 
 
 class CancelJobRequest(BaseModel):
@@ -29,6 +30,7 @@ class CancelJobRequest(BaseModel):
 
 @router.get("/saved-config")
 def get_saved_config() -> dict[str, Any]:
+    """Saved connection settings; reports ``has_saved_password`` but never the password."""
     return studio_state.load_saved_cluster_config()
 
 
@@ -53,11 +55,14 @@ def connect_cluster(req: ClusterConnectRequest) -> dict[str, Any]:
         req.remote_rapidwing_root
         or f"/work/home/{req.username.strip()}/Rapidamente/cfd/RapidWing"
     )
+    host, username = req.host.strip(), req.username.strip()
+    # A blank password field means "use the password saved for this host and user".
+    password = req.password or studio_state.saved_cluster_password(host, username)
     try:
         info = ssh.connect(
-            host=req.host.strip(),
-            username=req.username.strip(),
-            password=req.password or None,
+            host=host,
+            username=username,
+            password=password or None,
             key_path=req.key_path or None,
             port=req.port,
             remote_repo_path=remote_root,
@@ -67,11 +72,13 @@ def connect_cluster(req: ClusterConnectRequest) -> dict[str, Any]:
 
     studio_state.remote_rapidwing_root = remote_root
     studio_state.save_cluster_config(
-        host=req.host.strip(),
+        host=host,
         port=req.port,
-        username=req.username.strip(),
+        username=username,
         remote_rapidwing_root=remote_root,
         key_path=req.key_path or "",
+        password=password,
+        save_password=req.save_password,
     )
     return {
         "connected": True,

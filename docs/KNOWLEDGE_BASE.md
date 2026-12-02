@@ -159,6 +159,10 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   - `designer` (`/api`): studies CRUD, airfoil upload, design preview, STL bundle/zip, build case, sync study to HPC
   - `cfd` (`/api/cfd`): plan preview, run a single case, grid study
   - `cluster` (`/api/cluster`): SSH connect/disconnect, queue, cancel, tail log, remote runs
+    - "Remember password" saves the SSH password in `.rapidwing_cluster.json` (gitignored),
+      DPAPI-encrypted for the Windows user (`web/credentials.py`; plain text with owner-only
+      permissions elsewhere). A blank password field reuses it, falling back to RapidFOAM's
+      saved password for the same host/user. `saved-config` reports `has_saved_password` only.
   - `runs` (`/api/runs`): feasibility check, list/detail, start sweep or optimize, trial telemetry/log, jobs, archive, pull remote, delete local, bookmarks, compare
     - `trial-telemetry` also returns a `convergence` block from `evaluator.convergence_summary`:
       the monitor's stop verdict (`monitor_status.json`), RapidFOAM's ±% variation (total and

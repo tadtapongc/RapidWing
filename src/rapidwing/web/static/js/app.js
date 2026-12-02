@@ -1357,6 +1357,9 @@ async function initStudio() {
       document.getElementById('ssh-user').value = cfg.username || '';
       document.getElementById('ssh-key').value = cfg.key_path || '';
       document.getElementById('ssh-remote-root').value = cfg.remote_rapidwing_root || '';
+      document.getElementById('ssh-pass').value = '';
+      document.getElementById('ssh-save-pass').checked = cfg.save_password !== false;
+      document.getElementById('ssh-saved-pw-hint').style.display = cfg.has_saved_password ? 'block' : 'none';
     } catch (_) {}
     document.getElementById('ssh-error').textContent = '';
     sshModal.classList.add('open');
@@ -1501,8 +1504,10 @@ async function initStudio() {
           password: document.getElementById('ssh-pass').value || null,
           key_path: document.getElementById('ssh-key').value || null,
           remote_rapidwing_root: document.getElementById('ssh-remote-root').value,
+          save_password: document.getElementById('ssh-save-pass').checked,
         }),
       });
+      document.getElementById('ssh-pass').value = '';
       sshModal.classList.remove('open');
       await syncClusterStatus();
       toast('Connected to HPC cluster via SSH', 'ok');

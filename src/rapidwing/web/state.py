@@ -9,6 +9,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from rapidwing.web.credentials import (
+    SECRET_KEYS,
+    decode_password,
+    encode_password,
+    restrict_file_access,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 STUDIES_DIR = REPO_ROOT / "studies"
 RUNS_DIR = REPO_ROOT / "runs"
@@ -91,36 +98,71 @@ class StudioState:
         with self._lock:
             return self._ssh is not None and bool(self._ssh.is_connected)
 
-    def load_saved_cluster_config(self) -> dict[str, Any]:
+    @staticmethod
+    def _read_own_cluster_file() -> dict[str, Any] | None:
         if CLUSTER_CONFIG_FILE.is_file():
             try:
                 saved = json.loads(CLUSTER_CONFIG_FILE.read_text(encoding="utf-8"))
                 if isinstance(saved, dict):
-                    if saved.get("remote_rapidwing_root"):
-                        saved["remote_rapidwing_root"] = normalize_remote_path(saved["remote_rapidwing_root"])
                     return saved
             except Exception:
                 pass
+        return None
+
+    @staticmethod
+    def _read_rapidfoam_cluster_config() -> dict[str, Any] | None:
         try:
             from rapidfoam.web.state import get_saved_cluster_config
 
             rf_cfg = get_saved_cluster_config() or {}
+            return dict(rf_cfg) if rf_cfg else None
+        except Exception:
+            return None
+
+    def load_saved_cluster_config(self) -> dict[str, Any]:
+        """Saved connection settings for the connect form. Never contains the password."""
+        own = self._read_own_cluster_file()
+        if own is not None:
+            out = dict(own)
+            if out.get("remote_rapidwing_root"):
+                out["remote_rapidwing_root"] = normalize_remote_path(out["remote_rapidwing_root"])
+        else:
+            rf_cfg = self._read_rapidfoam_cluster_config()
             if rf_cfg:
-                out = dict(rf_cfg)
+                out = rf_cfg
                 if "remote_repo_path" in out and not out.get("remote_rapidwing_root"):
                     out["remote_rapidwing_root"] = str(
                         PurePosixPath(normalize_remote_path(out["remote_repo_path"])).parent / "RapidWing"
                     )
-                return out
-        except Exception:
-            pass
-        return {
-            "host": "escience0.sc.chula.ac.th",
-            "port": 22,
-            "username": "",
-            "remote_rapidwing_root": "",
-            "key_path": "",
-        }
+            else:
+                out = {
+                    "host": "escience0.sc.chula.ac.th",
+                    "port": 22,
+                    "username": "",
+                    "remote_rapidwing_root": "",
+                    "key_path": "",
+                }
+        out["has_saved_password"] = (
+            self.saved_cluster_password(str(out.get("host", "")), str(out.get("username", ""))) is not None
+        )
+        out["save_password"] = bool(out.get("save_password", True))
+        for key in SECRET_KEYS:
+            out.pop(key, None)
+        return out
+
+    def saved_cluster_password(self, host: str, username: str) -> str | None:
+        """The password saved for ``username@host``: RapidWing's own, else RapidFOAM's."""
+        for cfg in (self._read_own_cluster_file(), self._read_rapidfoam_cluster_config()):
+            if not cfg:
+                continue
+            if host and cfg.get("host") and cfg.get("host") != host:
+                continue
+            if username and cfg.get("username") and cfg.get("username") != username:
+                continue
+            password = decode_password(cfg)
+            if password:
+                return password
+        return None
 
     def save_cluster_config(
         self,
@@ -130,16 +172,27 @@ class StudioState:
         username: str,
         remote_rapidwing_root: str,
         key_path: str = "",
+        password: str | None = None,
+        save_password: bool = False,
     ) -> None:
-        payload = {
+        """Persist the connection settings, and the password when ``save_password`` is set.
+
+        The password is encrypted for the current Windows user (``credentials.py``).
+        ``save_password=False`` removes any previously saved password.
+        """
+        payload: dict[str, Any] = {
             "host": host,
             "port": port,
             "username": username,
             "remote_rapidwing_root": remote_rapidwing_root,
             "key_path": key_path,
+            "save_password": bool(save_password),
         }
+        if save_password and password:
+            payload.update(encode_password(password))
         try:
             CLUSTER_CONFIG_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            restrict_file_access(CLUSTER_CONFIG_FILE)
         except OSError:
             pass
 
