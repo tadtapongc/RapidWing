@@ -332,3 +332,62 @@ def evaluate_trial(
         yplus_max=yp_max,
         raw_summary=summary,
     )
+
+
+def _num(val: Any) -> float | None:
+    """``val`` as a finite float, else ``None``."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
+def convergence_summary(ev: TrialResult) -> dict[str, Any]:
+    """Convergence detail for the Studio trial inspector, from an evaluated trial.
+
+    Combines RapidFOAM's ``±%`` variation (the convergence monitor's own measure over its
+    trailing window, total and per element), the monitor's stop verdict when it stopped the
+    run, solver progress against ``end_time``, and RapidWing's drift / std / SEM noise gate
+    for both downforce and drag. Display only: nothing here feeds feasibility.
+    """
+    from rapidfoam.core import caseconfig
+
+    summary = ev.raw_summary or {}
+    forces = summary.get("forces") or {}
+    monitor = summary.get("monitor") if isinstance(summary.get("monitor"), dict) else None
+
+    try:
+        cfg = caseconfig.read_case_config(case_dir=Path(ev.case_dir))
+    except Exception:  # unreadable case_config.json: show what the forces give
+        cfg = {}
+    mon_cfg = cfg.get("monitor") if isinstance(cfg, dict) and isinstance(cfg.get("monitor"), dict) else {}
+    end_time = caseconfig.solver_end_time(cfg) if isinstance(cfg, dict) else None
+
+    parts: dict[str, dict[str, float | None]] = {}
+    for name, part in (forces.get("parts") or {}).items():
+        if isinstance(part, dict):
+            parts[str(name)] = {
+                "downforce_variation_pct": _num(part.get("downforce_variation_pct")),
+                "drag_variation_pct": _num(part.get("drag_variation_pct")),
+            }
+
+    return {
+        "status": ev.status,
+        "feasible": ev.feasible,
+        "infeasible_reason": ev.infeasible_reason,
+        "iterations": int(forces.get("iterations") or 0),
+        "latest_time": _num(forces.get("latest_time")),
+        "end_time": end_time,
+        "window": int(mon_cfg.get("window", 200)),
+        "threshold_pct": _num(mon_cfg.get("threshold", 0.5)),
+        "monitor": monitor,
+        "downforce_variation_pct": _num(forces.get("downforce_variation_pct")),
+        "drag_variation_pct": _num(forces.get("drag_variation_pct")),
+        "downforce_drift_pct": ev.downforce_drift_pct,
+        "drag_drift_pct": ev.drag_drift_pct,
+        "downforce_std_pct": ev.downforce_std_pct,
+        "drag_std_pct": ev.drag_std_pct,
+        "downforce_sem_N": ev.downforce_sem_N,
+        "drag_sem_N": ev.drag_sem_N,
+        "parts": parts,
+    }

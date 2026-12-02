@@ -352,6 +352,48 @@ def test_studio_trial_telemetry_forces_residuals_and_log() -> None:
             shutil.rmtree(root)
 
 
+def test_studio_trial_telemetry_convergence_detail() -> None:
+    """The inspector gets the monitor verdict, ±% variation, progress and both noise gates."""
+    import json
+    import shutil
+    from rapidwing.web.routers.runs import get_trial_telemetry
+    from rapidwing.web.state import RUNS_DIR
+
+    root = RUNS_DIR / "_pytest_trial_conv"
+    tmp_case = root / "case"
+    fdir = tmp_case / "postProcessing" / "forces" / "0"
+    fdir.mkdir(parents=True, exist_ok=True)
+    try:
+        lines = ["# Force", "# Time total_x total_y total_z pressure_x pressure_y pressure_z viscous_x viscous_y viscous_z"]
+        for it in range(1, 301):
+            wobble = 0.4 * (1 if it % 2 else -1)
+            lines.append(f"{it} 0.0 {-100.0 + wobble:.3f} {-40.0:.3f} 0.0 -100.0 -38.0 0.0 0.0 -2.0")
+        (fdir / "force.dat").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (tmp_case / "case_config.json").write_text(
+            json.dumps({"solver": {"end_time": 1000}, "monitor": {"window": 200, "threshold": 0.5}}),
+            encoding="utf-8",
+        )
+        (tmp_case / "monitor_status.json").write_text(
+            json.dumps({"status": "converged", "iteration": 300, "downforce_pct": 0.4, "drag_pct": 0.0}),
+            encoding="utf-8",
+        )
+
+        conv = get_trial_telemetry(case_dir=str(tmp_case), source="local")["convergence"]
+        assert conv["status"] == "converged"
+        assert conv["monitor"]["iteration"] == 300
+        assert conv["iterations"] == 300
+        assert conv["end_time"] == 1000.0
+        assert conv["window"] == 200 and conv["threshold_pct"] == 0.5
+        assert conv["downforce_variation_pct"] is not None and 0.0 < conv["downforce_variation_pct"] < 1.0
+        assert conv["drag_variation_pct"] is not None
+        for key in ("downforce_drift_pct", "drag_drift_pct", "downforce_std_pct", "drag_std_pct"):
+            assert conv[key] is not None, key
+        json.dumps(conv)  # must serialise for the remote path too
+    finally:
+        if root.exists():
+            shutil.rmtree(root)
+
+
 def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
     import json
     from rapidwing.cad.stl_builder import export_wing_stls

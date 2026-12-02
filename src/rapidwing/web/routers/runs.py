@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from scipy.stats.qmc import Sobol
 
 from rapidwing.cad.stl_builder import export_wing_stls
-from rapidwing.cfd.evaluator import evaluate_trial
+from rapidwing.cfd.evaluator import convergence_summary, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import generate_case
 from rapidwing.cfd.runner import LocalRunner, SlurmRunner, SshSlurmRunner
 from rapidwing.geometry.constraints import validate_wing_geometry
@@ -706,6 +706,7 @@ def _collect_local_trial_telemetry(case_path: Path, max_points: int = 250) -> di
             "series": r_series,
         },
         "mesh": mesh_info,
+        "convergence": convergence_summary(ev),
         "available_logs": logs,
     }
 
@@ -742,6 +743,10 @@ def get_trial_telemetry(
         "from rapidfoam.postproc.forces import find_force_files, is_symmetry_case, load_axis_config, read_forces\n"
         "from rapidfoam.postproc.residuals import find_residual_files, read_residuals\n"
         "from rapidwing.cfd.evaluator import evaluate_trial\n"
+        "try:\n"
+        "    from rapidwing.cfd.evaluator import convergence_summary\n"
+        "except ImportError:  # cluster checkout older than the Studio\n"
+        "    convergence_summary = None\n"
         f"p = Path({case_dir!r})\n"
         f"if not p.is_absolute(): p = Path({root!r}) / p\n"
         f"max_pts = {max_pts}\n"
@@ -782,7 +787,8 @@ def get_trial_telemetry(
         "    ev = evaluate_trial(p)\n"
         "    mesh = {'cell_count': ev.cell_count, 'max_non_ortho': ev.max_non_ortho, 'max_skewness': ev.max_skewness, 'yplus_mean': ev.yplus_mean, 'yplus_max': ev.yplus_max, 'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})}\n"
         "    logs = sorted(q.name for q in p.glob('log.*') if q.is_file())\n"
-        "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'available_logs': logs}))\n"
+        "    conv = convergence_summary(ev) if convergence_summary else None\n"
+        "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'convergence': conv, 'available_logs': logs}))\n"
         "PY\n"
     )
     rc, out, err = ssh.run_command(cmd, timeout=45.0)

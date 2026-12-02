@@ -160,6 +160,10 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   - `cfd` (`/api/cfd`): plan preview, run a single case, grid study
   - `cluster` (`/api/cluster`): SSH connect/disconnect, queue, cancel, tail log, remote runs
   - `runs` (`/api/runs`): feasibility check, list/detail, start sweep or optimize, trial telemetry/log, jobs, archive, pull remote, delete local, bookmarks, compare
+    - `trial-telemetry` also returns a `convergence` block from `evaluator.convergence_summary`:
+      the monitor's stop verdict (`monitor_status.json`), RapidFOAM's ±% variation (total and
+      per element), iterations vs `end_time`, and drift/std for both downforce and drag. The
+      remote path imports it optionally, so an older cluster checkout just omits the block.
 - `state.py`: `StudioState` is a process-wide singleton that holds the SSH client and the
   `BackgroundJob` registry. Local sweeps and optimizations run in **daemon threads**, so
   they stop if the server stops. Paths come from `REPO_ROOT` (`studies/`, `runs/`, `airfoils/`).

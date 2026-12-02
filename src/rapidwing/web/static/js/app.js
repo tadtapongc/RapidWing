@@ -474,6 +474,77 @@ window.openTrialLogModal = async (caseDir, logName, source) => {
   }
 };
 
+// ---- Trial inspector convergence detail (±% variation, monitor verdict, noise gate) ----
+function _pct(v, d = 2) {
+  return v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(d) : null;
+}
+
+function varSuffix(v) {
+  const p = _pct(v);
+  return p == null ? '' : ` · ±${p}%`;
+}
+
+function stabilityText(src) {
+  const pair = (a, b) => `${_pct(a) ?? '—'} · ${_pct(b) ?? '—'}%`;
+  return `${pair(src.downforce_drift_pct, src.drag_drift_pct)} / ${pair(src.downforce_std_pct, src.drag_std_pct)}`;
+}
+
+function convergenceLine(conv) {
+  const it = conv.iterations || 0;
+  const end = conv.end_time != null ? Math.round(conv.end_time) : null;
+  const prog = end ? `${it} / ${end} iterations` : `${it} iterations`;
+  const mon = conv.monitor && typeof conv.monitor === 'object' ? conv.monitor : null;
+  const thr = _pct(conv.threshold_pct, 1);
+  const rule = thr ? `±${thr}% over ${conv.window} iterations` : '';
+  if (mon && mon.status === 'converged') {
+    return { cls: 'conv-ok', text: `✓ Converged at iteration ${mon.iteration ?? it} of ${end ?? '?'} (monitor stop, ${rule})` };
+  }
+  if (mon && mon.status === 'diverged') {
+    return { cls: 'conv-bad', text: `✗ Diverged at iteration ${mon.iteration ?? it} (monitor stop)` };
+  }
+  switch (conv.status) {
+    case 'converged':
+      return { cls: 'conv-ok', text: `✓ Converged within ${rule} · ${prog}` };
+    case 'completed':
+      return { cls: 'conv-warn', text: `Ran to the iteration limit without meeting ${rule} · ${prog}` };
+    case 'incomplete':
+      return { cls: 'conv-run', text: `Running or stopped early · ${prog}` };
+    case 'no_data':
+      return { cls: 'conv-run', text: 'No force data yet (meshing or queued)' };
+    default:
+      return { cls: '', text: `${conv.status || 'unknown'} · ${prog}` };
+  }
+}
+
+function renderInspectorConvergence(conv) {
+  const line = document.getElementById('insp-convergence');
+  if (!conv) {
+    if (line) line.textContent = 'Convergence detail unavailable (update the cluster checkout to see it)';
+    return;
+  }
+  const setVar = (id, v) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = `±${_pct(v) ?? '—'}% variation`;
+  };
+  setVar('insp-df-var', conv.downforce_variation_pct);
+  setVar('insp-drag-var', conv.drag_variation_pct);
+  const stab = document.getElementById('insp-stability');
+  if (stab) stab.textContent = stabilityText(conv);
+  if (line) {
+    const { cls, text } = convergenceLine(conv);
+    line.className = `conv-line mono ${cls}`;
+    line.textContent = `Convergence: ${text}`;
+  }
+  const parts = conv.parts || {};
+  document.querySelectorAll('#inspector-detail-slot .part-var').forEach(el => {
+    const p = parts[el.dataset.part];
+    if (!p) return;
+    el.textContent = varSuffix(p.downforce_variation_pct);
+    const d = _pct(p.drag_variation_pct);
+    el.title = `Over the last ${conv.window} iterations: downforce ±${_pct(p.downforce_variation_pct) ?? '—'}%, drag ±${d ?? '—'}%`;
+  });
+}
+
 function showTrialInspector(trial) {
   state.selectedTrial = trial;
   document.getElementById('inspector-title').textContent = `Trial #${trial.trial_id} — ${trial.name || ''}`;
@@ -494,7 +565,7 @@ function showTrialInspector(trial) {
       <div class="part-bar-row">
         <span class="mono" style="color:${col};">${k}</span>
         <div class="part-bar-track"><div class="part-bar-fill" style="width:${pct.toFixed(0)}%; background:${col};"></div></div>
-        <span class="mono" style="text-align:right;">${pct.toFixed(0)}% · ${fmt(v.downforce_N, 1)}N</span>
+        <span class="mono" style="text-align:right;">${pct.toFixed(0)}% · ${fmt(v.downforce_N, 1)}N<span class="part-var" data-part="${k}">${varSuffix(v.downforce_variation_pct)}</span></span>
       </div>
     `;
   }).join('');
@@ -506,13 +577,14 @@ function showTrialInspector(trial) {
         <svg id="svg-trial-mini" viewBox="0 0 420 112" preserveAspectRatio="xMidYMid meet"></svg>
       </div>
       <div class="kpi-grid-3">
-        <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val" style="color:var(--accent-cyan);">${fmt(trial.downforce_N, 1)} N</div></div>
-        <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val" style="color:#f472b6;">${fmt(trial.drag_N, 1)} N</div></div>
+        <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val" style="color:var(--accent-cyan);">${fmt(trial.downforce_N, 1)} N</div><div class="k-sub" id="insp-df-var">±—% variation</div></div>
+        <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val" style="color:#f472b6;">${fmt(trial.drag_N, 1)} N</div><div class="k-sub" id="insp-drag-var">±—% variation</div></div>
         <div class="kpi-box"><div class="k-label">L/D Ratio</div><div class="k-val" style="color:var(--accent-success);">${fmt(trial.ld_ratio, 2)}</div></div>
         <div class="kpi-box"><div class="k-label">CoP z / Cm</div><div class="k-val">${fmt(trial.cop_z, 3)} / ${fmt(trial.cm, 3)}</div></div>
-        <div class="kpi-box"><div class="k-label">Drift / SEM</div><div class="k-val">${fmt(trial.downforce_drift_pct, 2)}% / ${fmt(trial.downforce_sem_N, 2)}</div></div>
+        <div class="kpi-box" title="RapidWing noise gate over the trailing window: half-window drift (%) and std (%) for downforce / drag; feasibility uses the worse of the two"><div class="k-label">Drift / Std (DF · Drag)</div><div class="k-val" id="insp-stability" style="font-size:11.5px;">${stabilityText(trial)}</div></div>
         <div class="kpi-box"><div class="k-label">Cells / y+</div><div class="k-val">${trial.cell_count ? (trial.cell_count / 1e6).toFixed(2) + 'M' : '—'} / ${fmt(trial.yplus_mean, 1)}</div></div>
       </div>
+      <div id="insp-convergence" class="conv-line muted mono">${trial.case_dir ? 'Convergence: loading...' : ''}</div>
       ${trial.infeasible_reason ? `<div class="badge badge-invalid" style="margin-bottom:6px;">${trial.infeasible_reason}</div>` : ''}
       ${partBars ? `<div style="border-top:1px solid var(--border-subtle); padding-top:5px; margin-bottom:5px;">${partBars}</div>` : ''}
       <div id="trial-mesh-health-slot" class="toolbar-row" style="justify-content:space-between; border-top:1px solid var(--border-subtle); padding-top:6px;">
@@ -545,6 +617,7 @@ function showTrialInspector(trial) {
     api(`/api/runs/trial-telemetry?${q.toString()}`).then(tel => {
       if (!state.selectedTrial || state.selectedTrial.trial_id !== trial.trial_id) return;
       state.pareto.setTrialTelemetry(trial.trial_id, tel, null);
+      renderInspectorConvergence(tel.convergence);
       const mh = document.getElementById('trial-mesh-health-slot');
       if (!mh) return;
       const m = tel.mesh || {};
@@ -566,6 +639,8 @@ function showTrialInspector(trial) {
       });
     }).catch(err => {
       state.pareto.setTrialTelemetry(trial.trial_id, null, `Trial CFD error: ${err.message}`);
+      const cl = document.getElementById('insp-convergence');
+      if (cl) cl.textContent = 'Convergence: unavailable';
       const mh = document.getElementById('trial-mesh-health-slot');
       if (mh) mh.innerHTML = `<span class="muted" style="font-size:10.5px;">Case telemetry unavailable (${err.message})</span>`;
     });
