@@ -693,7 +693,27 @@ class OptimizationDriver:
         trial_name = f"{tag_prefix}_{rec.trial_id:04d}_{fidelity}"
         design = self.study.build_design(params, name=trial_name)
         trial_dir = self.work_dir / "trials" / trial_name
-        case_dir = self.case_builder_fn(design, self.study, trial_dir, fidelity, reconstruct)
+        try:
+            case_dir = self.case_builder_fn(design, self.study, trial_dir, fidelity, reconstruct)
+        except RuntimeError as exc:
+            # e.g. an STL that fails the watertight / triangle-quality gate: reject the
+            # design like any other geometry failure instead of stopping the whole study.
+            log.warning("Case build failed for %s: %s", trial_name, exc)
+            self.store.discard_trial(rec.trial_id)
+            self.store.create_trial(
+                study_name=self.study.study_name,
+                stage=stage,
+                fidelity=fidelity,
+                state="GEO_INFEASIBLE",
+                sampler=sampler_name,
+                params=params,
+                design_hash=tmp_design.content_hash(),
+                provenance_hash=prov_hash,
+                feasible=False,
+                infeasible_reason=f"case_build_error({exc})",
+                metrics=metrics,
+            )
+            return None
         handle = self.runner.submit(case_dir)
         rec = self.store.mark_running(rec.trial_id, case_dir=str(case_dir), job_id=handle.job_id)
         return rec, handle

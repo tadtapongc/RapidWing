@@ -458,6 +458,8 @@ def preview_stl_bundle(req: DesignPreviewRequest) -> dict[str, Any]:
             "open_edges": rep.open_edges,
             "volume_cm3": round(rep.signed_volume * 1e6, 2),
             "watertight": rep.watertight,
+            "min_triangle_quality": rep.min_triangle_quality,
+            "cfd_ready": rep.cfd_ready,
             "bbox_min": list(rep.bbox_min),
             "bbox_max": list(rep.bbox_max),
         }

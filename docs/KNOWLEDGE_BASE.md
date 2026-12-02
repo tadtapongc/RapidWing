@@ -172,7 +172,7 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 | `geometry/wing.py` | `build_wing_geometry(design)` → `WingGeometry`, the **single source** that both the STL and STEP exporters read from. |
 | `geometry/constraints.py` | `validate_wing_geometry(geom, cfg)` → `ValidationResult(valid, violations, metrics)`. Violation codes include `element_collision`, `element_clearance`, `slot_gap`, `te_thickness`, `spar_thickness`, `le_radius`, `monotone_aoa`, `rules_box`, `rules_box_span`, `keepout_box`, `endplate_*` and `gurney_*`. |
 | `geometry/multipoint.py` | Off-design transforms (`apply_drs_open`, `apply_braking_dive`, `apply_dirty_air`) and `summarize_multipoint`. |
-| `cad/stl_builder.py` | `export_wing_stls` writes per-part closed STLs (CFD uses these). `export_combined_stl` writes a single planar-trimmed multi-region STL (only with `generate --combined`). `check_mesh_watertight` → `MeshQualityReport`. |
+| `cad/stl_builder.py` | `export_wing_stls` writes per-part closed STLs (CFD uses these). `export_combined_stl` writes a single planar-trimmed multi-region STL (only with `generate --combined`). `check_mesh_watertight` → `MeshQualityReport`, where `watertight` is the topology check and `cfd_ready` also requires `min_triangle_quality ≥ MIN_TRIANGLE_QUALITY`. End caps use `triangulate_cap`: a zipper strip between the two airfoil surfaces, falling back to ear clipping only if that is invalid. |
 | `cad/step_exporter.py` | `export_wing_step` (needs `build123d`) and `compute_stl_step_hausdorff_mm`. |
 | `cfd/rapidfoam_adapter.py` | `build_rapidfoam_config` builds a RapidFOAM config dict from (design, `CfdConfig`, fidelity). `generate_case`, `evaluate_rapidfoam_case`, `preview_rapidfoam_plan`, `generate_grid_study_cases`. |
 | `cfd/evaluator.py` | `evaluate_trial` → `TrialResult`. `compute_series_stats` gives `(mean, std_pct, drift_pct, sem)` with a lag-1 autocorrelation effective sample size. |
@@ -216,6 +216,15 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 - `endplate.mode: "fixed_box"` (the default) sizes the endplate to `rules_box`, so the
   endplate area stays the same for every trial (a fair comparison). `"auto_envelope"` wraps
   the elements instead.
+- **STL triangle quality:** OpenFOAM's `surfaceCheck` reports near-collinear triangles
+  (its quality ≈ 1e-16) as self-intersections, and RapidFOAM then marks the case unusable
+  even though it converged.
+  - Ear-clipping a thin 180-point airfoil cap produces exactly such slivers, which is why
+    caps use the zipper strip.
+  - Per-part export rejects any mesh below `MIN_TRIANGLE_QUALITY` (1e-8, OpenFOAM's metric).
+  - The driver records that as `GEO_INFEASIBLE` (`case_build_error`) instead of crashing.
+  - The optional combined STL still ear-clips the endplate face with its wing cut-outs, so
+    it is only reported on, not gated.
 - **Trailing-edge meshability:** a TE thinner than about one cell spikes `snappyHexMesh`
   skewness. The gate enforces `te ≥ max(min_te_thickness_mm, 1.5 × finest_edge_cell_m)`
   when `finest_edge_cell_m` is set.

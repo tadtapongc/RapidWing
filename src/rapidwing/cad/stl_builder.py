@@ -7,6 +7,7 @@ strictly positive outward signed volume before writing to disk.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,9 +18,21 @@ from rapidwing.geometry.section import ensure_ccw, polygon_signed_area
 from rapidwing.schema import WingGeometry
 
 
+# Floor on OpenFOAM's surfaceCheck triangle quality for STLs sent to CFD. Near-collinear
+# triangles (quality ~1e-16) make surfaceCheck report false self-intersections and RapidFOAM
+# then marks the case unusable. Zipper-capped parts stay above ~1e-5; old ear-clipped caps
+# reached 1e-13..1e-17. 1e-8 sits well clear of both and of float rounding noise (~1e-10).
+MIN_TRIANGLE_QUALITY = 1e-8
+
+
 @dataclass(frozen=True)
 class MeshQualityReport:
-    """Watertightness and geometric validity report for a triangle mesh."""
+    """Watertightness and geometric validity report for a triangle mesh.
+
+    ``watertight`` is the topological check (closed, manifold, non-degenerate, positive
+    volume). ``cfd_ready`` additionally requires ``min_triangle_quality >=
+    MIN_TRIANGLE_QUALITY`` and is what per-part CFD STLs must pass.
+    """
 
     name: str
     n_vertices: int
@@ -31,6 +44,8 @@ class MeshQualityReport:
     bbox_min: tuple[float, float, float]
     bbox_max: tuple[float, float, float]
     watertight: bool
+    min_triangle_quality: float = 1.0
+    cfd_ready: bool = True
 
 
 @dataclass
@@ -166,6 +181,156 @@ def ear_clip_triangulate(poly_ccw: np.ndarray) -> np.ndarray:
             tris.append((indices[0], indices[1], indices[2]))
 
     return np.asarray(tris, dtype=np.int64)
+
+
+def triangle_quality(tri_pts: np.ndarray) -> np.ndarray:
+    """OpenFOAM ``surfaceCheck`` triangle quality for ``(T, 3, D)`` points (equilateral=1, collapsed=0).
+
+    ``quality = area / area_of_equilateral_inscribed_in_circumcircle``. Values near machine
+    noise (``< ~1e-10``) mean numerically collinear vertices, which OpenFOAM's tolerance-based
+    self-intersection test can misreport as intersections.
+    """
+    p = np.asarray(tri_pts, dtype=float)
+    if p.shape[-1] == 2:
+        p = np.concatenate([p, np.zeros(p.shape[:-1] + (1,))], axis=-1)
+    a, b, c = p[:, 0], p[:, 1], p[:, 2]
+    la = np.linalg.norm(b - c, axis=1)
+    lb = np.linalg.norm(c - a, axis=1)
+    lc = np.linalg.norm(a - b, axis=1)
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    circum_r = la * lb * lc / np.maximum(4.0 * area, 1e-300)
+    return area / (np.pi * 0.413497 * circum_r**2 + 1e-300)
+
+
+def _zipper_triangulate(poly_ccw: np.ndarray) -> np.ndarray | None:
+    """Strip-triangulate a thin, airfoil-like CCW polygon between its two long chains.
+
+    Splits the boundary at the two extreme vertices along the principal axis (LE and TE
+    for an airfoil) and "zips" the two chains together, always taking the valid step with
+    the better triangle. Unlike ear clipping, which fans out long near-collinear slivers on
+    thin sections, every triangle spans the section's thickness.
+
+    Returns ``None`` if the result is not a valid triangulation of the polygon (caller then
+    falls back to ear clipping).
+    """
+    pts = np.asarray(poly_ccw, dtype=float)
+    n = len(pts)
+    if n < 4:
+        return None
+    centred = pts - pts.mean(axis=0)
+    _, _, vt = np.linalg.svd(centred, full_matrices=False)
+    order = np.argsort(centred @ vt[0])
+    lows = [int(i) for i in order[:3]]
+    highs = [int(i) for i in order[::-1][:3]]
+    # Try the two extremes first, then nearby vertices and the reverse direction, so small
+    # features at one end (e.g. a Gurney tab at the TE) don't defeat the strip.
+    pairs = [(s, e) for s in lows for e in highs] + [(s, e) for s in highs for e in lows]
+    for i_start, i_end in pairs:
+        if i_start != i_end:
+            out = _zip_between(pts, i_start, i_end)
+            if out is not None:
+                return out
+    return None
+
+
+def _zip_between(pts: np.ndarray, i_start: int, i_end: int) -> np.ndarray | None:
+    """Zip the two boundary chains running from ``i_start`` to ``i_end``; ``None`` if invalid."""
+    n = len(pts)
+    # Chain A walks CCW (forward) and chain B walks CW (backward) from i_start to i_end.
+    chain_a = [(i_start + k) % n for k in range((i_end - i_start) % n + 1)]
+    chain_b = [(i_start - k) % n for k in range((i_start - i_end) % n + 1)]
+
+    def _area2(i: int, j: int, k: int) -> float:
+        return _cross2(pts[i], pts[j], pts[k])
+
+    def _q(i: int, j: int, k: int) -> float:
+        # Scalar version of ``triangle_quality`` (called once per zipper step; avoids NumPy overhead).
+        (ax, ay), (bx, by), (cx, cy) = pts[i], pts[j], pts[k]
+        area = 0.5 * abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
+        if area <= 0.0:
+            return 0.0
+        la = math.hypot(bx - cx, by - cy)
+        lb = math.hypot(cx - ax, cy - ay)
+        lc = math.hypot(ax - bx, ay - by)
+        circum_r = la * lb * lc / (4.0 * area)
+        return area / (math.pi * 0.413497 * circum_r * circum_r)
+
+    la, lb = len(chain_a), len(chain_b)
+    if la < 2 or lb < 2 or la + lb < 5:
+        return None
+
+    # Both chains share i_start and i_end. Open with the ear at i_start, then advance one
+    # chain per triangle; stop once the last triangle closes onto the shared i_end.
+    first = (chain_b[1], i_start, chain_a[1])
+    if _area2(*first) <= 0.0:
+        return None
+    tris: list[tuple[int, int, int]] = [first]
+    ia = ib = 1
+    while not ((ia == la - 1 and ib == lb - 2) or (ia == la - 2 and ib == lb - 1)):
+        a, b = chain_a[ia], chain_b[ib]
+        cand: list[tuple[float, str, tuple[int, int, int]]] = []
+        # Never step both chains onto the shared end vertex (that triangle would be flat).
+        if ia < la - 1 and not (ia == la - 2 and ib == lb - 1):
+            t = (a, chain_a[ia + 1], b)
+            if _area2(*t) > 0.0:
+                cand.append((_q(*t), "a", t))
+        if ib < lb - 1 and not (ib == lb - 2 and ia == la - 1):
+            t = (chain_b[ib + 1], b, a)
+            if _area2(*t) > 0.0:
+                cand.append((_q(*t), "b", t))
+        if not cand:
+            return None
+        _, step, tri = max(cand)
+        tris.append(tri)
+        if step == "a":
+            ia += 1
+        else:
+            ib += 1
+
+    out = np.asarray(tris, dtype=np.int64)
+    if len(out) != n - 2:
+        return None
+    # Validity: positive, area-conserving, and no diagonal crossing the boundary.
+    tri_area = 0.5 * np.sum(np.abs([_area2(*t) for t in out]))
+    poly_area = polygon_signed_area(pts)
+    if poly_area <= 0.0 or abs(tri_area - poly_area) > 1e-9 * poly_area:
+        return None
+    bnd = {(i, (i + 1) % n) for i in range(n)}
+    diags = {
+        (min(u, v), max(u, v))
+        for t in out
+        for u, v in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+        if (u, v) not in bnd and (v, u) not in bnd
+    }
+    if diags:
+        d = np.asarray(sorted(diags), dtype=np.int64)
+        p1, p2 = pts[d[:, 0]][:, None, :], pts[d[:, 1]][:, None, :]
+        e_i = np.arange(n)
+        q1, q2 = pts[e_i][None, :, :], pts[(e_i + 1) % n][None, :, :]
+
+        def _orient(o: np.ndarray, p: np.ndarray, q: np.ndarray) -> np.ndarray:
+            return (p[..., 0] - o[..., 0]) * (q[..., 1] - o[..., 1]) - (p[..., 1] - o[..., 1]) * (
+                q[..., 0] - o[..., 0]
+            )
+
+        o1, o2 = _orient(p1, p2, q1), _orient(p1, p2, q2)
+        o3, o4 = _orient(q1, q2, p1), _orient(q1, q2, p2)
+        shares = (d[:, 0:1] == e_i[None]) | (d[:, 0:1] == (e_i[None] + 1) % n) | (
+            d[:, 1:2] == e_i[None]
+        ) | (d[:, 1:2] == (e_i[None] + 1) % n)
+        crossing = (o1 * o2 < 0.0) & (o3 * o4 < 0.0) & ~shares
+        if bool(np.any(crossing)):
+            return None
+    return out
+
+
+def triangulate_cap(poly_ccw: np.ndarray) -> np.ndarray:
+    """Triangulate a planar end cap: zipper strip when valid, else exact ear clipping."""
+    pts = np.asarray(poly_ccw, dtype=float)
+    tris = _zipper_triangulate(pts)
+    if tris is None:
+        return ear_clip_triangulate(pts)
+    return tris
 
 
 def _segments_properly_intersect(
@@ -337,12 +502,12 @@ def _extrude_loft_stations(
 
     # Start cap at x = station_xs[0] (normal -x)
     if cap_start:
-        cap0 = ear_clip_triangulate(contours[0])
+        cap0 = triangulate_cap(contours[0])
         tri_chunks.append(cap0)
 
     # End cap at x = station_xs[-1] (normal +x => reversed winding)
     if cap_end:
-        cap1 = ear_clip_triangulate(contours[-1])[:, [0, 2, 1]] + (n_st - 1) * n_pts
+        cap1 = triangulate_cap(contours[-1])[:, [0, 2, 1]] + (n_st - 1) * n_pts
         tri_chunks.append(cap1)
 
     triangles = np.vstack(tri_chunks)
@@ -350,7 +515,8 @@ def _extrude_loft_stations(
 
 
 def check_mesh_watertight(mesh: TriMesh) -> MeshQualityReport:
-    """Verify 0 open edges, 0 non-manifold edges, 0 degenerate triangles, and positive volume."""
+    """Verify 0 open edges, 0 non-manifold edges, 0 degenerate triangles, positive volume,
+    and report the minimum triangle quality (``cfd_ready`` adds the quality floor)."""
     verts = mesh.vertices
     tris = mesh.triangles
 
@@ -392,6 +558,7 @@ def check_mesh_watertight(mesh: TriMesh) -> MeshQualityReport:
         and degenerate == 0
         and signed_vol > 0.0
     )
+    min_q = float(np.min(triangle_quality(np.stack([v0, v1, v2], axis=1)))) if len(tris) else 0.0
 
     return MeshQualityReport(
         name=mesh.name,
@@ -404,7 +571,23 @@ def check_mesh_watertight(mesh: TriMesh) -> MeshQualityReport:
         bbox_min=bmin,  # type: ignore[arg-type]
         bbox_max=bmax,  # type: ignore[arg-type]
         watertight=watertight,
+        min_triangle_quality=min_q,
+        cfd_ready=watertight and min_q >= MIN_TRIANGLE_QUALITY,
     )
+
+
+def _require_cfd_ready(mesh: TriMesh) -> MeshQualityReport:
+    """Raise if a per-part CFD STL is not watertight or has near-collinear triangles."""
+    rep = check_mesh_watertight(mesh)
+    if not rep.watertight:
+        raise RuntimeError(f"Generated STL for {mesh.name!r} failed watertightness check: {rep}")
+    if not rep.cfd_ready:
+        raise RuntimeError(
+            f"Generated STL for {mesh.name!r} has near-collinear triangles "
+            f"(min quality {rep.min_triangle_quality:.2e} < {MIN_TRIANGLE_QUALITY:.0e}); "
+            "OpenFOAM surfaceCheck would flag it as self-intersecting"
+        )
+    return rep
 
 
 def _format_ascii_stl_region(mesh: TriMesh) -> str:
@@ -457,11 +640,7 @@ def build_wing_meshes(
         contours = [st.elements[idx].contour_zy for st in geom.stations]
         mesh = _extrude_loft_stations(elem_name, wing_xs, contours, cap_start=True, cap_end=True)
         if verify:
-            rep = check_mesh_watertight(mesh)
-            if not rep.watertight:
-                raise RuntimeError(
-                    f"Generated STL for {elem_name!r} failed watertightness check: {rep}"
-                )
+            _require_cfd_ready(mesh)
         meshes[elem_name] = mesh
 
     if ep.enabled and geom.endplate_outline_zy is not None:
@@ -473,9 +652,7 @@ def build_wing_meshes(
             cap_end=True,
         )
         if verify:
-            rep = check_mesh_watertight(ep_mesh)
-            if not rep.watertight:
-                raise RuntimeError(f"Generated endplate STL failed watertightness check: {rep}")
+            _require_cfd_ready(ep_mesh)
         meshes["endplate"] = ep_mesh
 
     if geom.footplate_box is not None:
@@ -499,9 +676,7 @@ def build_wing_meshes(
             cap_end=True,
         )
         if verify:
-            rep = check_mesh_watertight(fp_mesh)
-            if not rep.watertight:
-                raise RuntimeError(f"Generated footplate STL failed watertightness check: {rep}")
+            _require_cfd_ready(fp_mesh)
         meshes["footplate"] = fp_mesh
 
     return meshes
@@ -525,9 +700,7 @@ def export_wing_stls(
     stl_paths: dict[str, Path] = {}
     reports: dict[str, MeshQualityReport] = {}
     for name, mesh in meshes.items():
-        reports[name] = check_mesh_watertight(mesh)
-        if verify and not reports[name].watertight:
-            raise RuntimeError(f"Mesh {name!r} is not watertight: {reports[name]}")
+        reports[name] = _require_cfd_ready(mesh) if verify else check_mesh_watertight(mesh)
         path = out / f"{name}.stl"
         path.write_text(_format_ascii_stl_region(mesh), encoding="utf-8")
         stl_paths[name] = path

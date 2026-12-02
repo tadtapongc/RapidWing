@@ -572,3 +572,31 @@ def test_slurm_runners_reattach_handles(tmp_path: Path) -> None:
     assert h2.backend == "ssh_slurm"
     assert h2.remote_case_dir == "/work/rw_runs/case"
 
+
+def test_case_build_failure_is_recorded_and_study_continues(tmp_path: Path) -> None:
+    """A design whose STL fails the pre-CFD mesh gate must not stop the whole study."""
+    study = _small_async_study()
+    calls = {"n": 0}
+
+    def flaky_builder(design, s, trial_dir, fidelity, reconstruct):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("Generated STL for 'flap1' has near-collinear triangles")
+        return _mock_case_builder(design, s, trial_dir, fidelity, reconstruct)
+
+    with OptimizationDriver(
+        study,
+        tmp_path / "flaky",
+        MockAsyncRunner(polls_to_finish=2),
+        sampler="scipy",
+        seed=3,
+        poll_interval_s=0.0,
+        case_builder_fn=flaky_builder,
+        evaluator_fn=_mock_aero_evaluator,
+    ) as drv:
+        trials = drv.run_exploration()
+
+    failed = [t for t in trials if (t.infeasible_reason or "").startswith("case_build_error")]
+    assert len(failed) == 1 and failed[0].state == "GEO_INFEASIBLE"
+    assert not [t for t in trials if t.state in ("PENDING", "RUNNING")]
+    assert len([t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]) == study.optimization.n_trials
