@@ -24,20 +24,40 @@ def build_rapidfoam_config(
         ground_mode = "moving"
 
     mesh_params = copy.deepcopy(cfd_cfg.mesh_params)
-    mesh_params["base_cell_size"] = float(cfd_cfg.base_cell_size)
+    if cfd_cfg.base_cell_size is not None:
+        mesh_params["base_cell_size"] = float(cfd_cfg.base_cell_size)
+    else:
+        mesh_params.setdefault("base_cell_size", "auto")
     mesh_params.setdefault("auto_gap", True)
+    mesh_params.setdefault("auto_size", True)
+    mesh_params.setdefault("auto_feature_angle", True)
 
     snap_cfg = copy.deepcopy(cfd_cfg.snap)
     snap_cfg.setdefault("multiRegionFeatureSnap", True)
 
     layers_cfg = copy.deepcopy(cfd_cfg.layers)
+    layers_cfg.setdefault("n_layers", 4)
+    layers_cfg.setdefault("expansion_ratio", 1.15)
+    layers_cfg.setdefault("y_plus_target", 30)
     if ground_mode == "moving":
         layers_cfg.setdefault("ground_layers", True)
+
+    # Gap-safe prism stack cap: never let boundary layers from facing airfoil surfaces
+    # collide inside tight multi-element slot gaps (<= 25% of min slot gap per wall).
+    slot_gaps = [float(el.slot_gap) for el in design.elements[1:] if el.slot_gap is not None and el.slot_gap > 0]
+    if slot_gaps and "max_stack_m" not in layers_cfg:
+        layers_cfg["max_stack_m"] = round(0.25 * min(slot_gaps), 6)
 
     force_refs = copy.deepcopy(cfd_cfg.force_refs)
     force_refs.setdefault("Aref", 1.0)
     force_refs.setdefault("lRef", 1.0)
-    force_refs.setdefault("CofR", [0.0, 0.85, -0.15])
+    if force_refs.get("CofR") in (None, "auto"):
+        rb = design.rules_box
+        force_refs["CofR"] = [
+            0.0,
+            round(0.5 * (rb.min[1] + rb.max[1]), 4),
+            round(0.5 * (rb.min[2] + rb.max[2]), 4),
+        ]
 
     slurm_cfg = copy.deepcopy(cfd_cfg.slurm)
 
@@ -45,7 +65,7 @@ def build_rapidfoam_config(
         "case_name": case_name or design.name,
         "fidelity": resolved_fidelity,
         "symmetry_plane": 0.0,
-        "domain_box": cfd_cfg.domain_box.to_dict(),
+        "domain_box": cfd_cfg.domain_box.to_dict() if cfd_cfg.domain_box is not None else "auto",
         "flow": {
             "velocity": float(cfd_cfg.velocity),
             "direction": "-z",
@@ -77,6 +97,8 @@ def build_rapidfoam_config(
             "y_plus": True,
         },
     }
+    if cfd_cfg.domain_box is None and ground_mode == "moving":
+        cfg["ground_plane"] = 0.0
     if layers_cfg:
         cfg["layers"] = layers_cfg
     if slurm_cfg:

@@ -275,17 +275,34 @@ def evaluate_trial(
     else:
         reason = f"incomplete_run(status={status})"
 
-    # Extract y+ summary across patches if available
+    # Extract y+ summary across patches if available (RapidFOAM returns {"available": True, "patches": {...}})
     yp_mean: float | None = None
     yp_max: float | None = None
     if isinstance(yplus, dict) and yplus.get("available"):
-        overall = yplus.get("overall") or yplus
-        if isinstance(overall.get("avg"), (int, float)):
-            yp_mean = float(overall["avg"])
-        elif isinstance(overall.get("mean"), (int, float)):
-            yp_mean = float(overall["mean"])
-        if isinstance(overall.get("max"), (int, float)):
-            yp_max = float(overall["max"])
+        overall = yplus.get("overall")
+        if isinstance(overall, dict):
+            if isinstance(overall.get("avg"), (int, float)):
+                yp_mean = float(overall["avg"])
+            elif isinstance(overall.get("mean"), (int, float)):
+                yp_mean = float(overall["mean"])
+            if isinstance(overall.get("max"), (int, float)):
+                yp_max = float(overall["max"])
+        patches = yplus.get("patches")
+        if yp_mean is None and isinstance(patches, dict) and patches:
+            avgs = [
+                float(p["average"])
+                for p in patches.values()
+                if isinstance(p, dict) and isinstance(p.get("average"), (int, float)) and math.isfinite(p["average"])
+            ]
+            maxs = [
+                float(p["max"])
+                for p in patches.values()
+                if isinstance(p, dict) and isinstance(p.get("max"), (int, float)) and math.isfinite(p["max"])
+            ]
+            if avgs:
+                yp_mean = round(sum(avgs) / len(avgs), 2)
+            if maxs:
+                yp_max = round(max(maxs), 2)
 
     return TrialResult(
         case_dir=str(base),

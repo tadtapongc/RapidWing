@@ -34,13 +34,22 @@ def test_build_rapidfoam_config_contract() -> None:
 
     assert cfg["fidelity"] == "fast"
     assert cfg["symmetry_plane"] == 0.0
+    assert cfg["domain_box"] == "auto"
     assert cfg["solver"]["reconstruct"] == "none"
-    assert cfg["mesh_params"]["base_cell_size"] == pytest.approx(0.045)
+    assert cfg["mesh_params"]["base_cell_size"] == "auto"
     assert cfg["mesh_params"]["auto_gap"] is True
+    assert cfg["mesh_params"]["auto_size"] is True
+    assert cfg["mesh_params"]["auto_feature_angle"] is True
     assert cfg["snap"]["multiRegionFeatureSnap"] is True
     assert cfg["force_refs"]["Aref"] == pytest.approx(1.0)
+    assert cfg["force_refs"]["CofR"] == pytest.approx([0.0, 0.85, -0.125])
     assert cfg["monitor"]["fail_on_divergence"] is True
     assert cfg["slurm"]["exclude"] == "cpu-dx360m4-[01-02]"
+
+    min_gap = min(el.slot_gap for el in design.elements[1:] if el.slot_gap is not None)
+    assert cfg["layers"]["max_stack_m"] == pytest.approx(0.25 * min_gap)
+    assert cfg["layers"]["n_layers"] == 4
+    assert cfg["layers"]["expansion_ratio"] == pytest.approx(1.15)
 
 
 @pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
@@ -61,6 +70,13 @@ def test_live_rapidfoam_case_generation(tmp_path: Path) -> None:
     )
     assert case_dir is not None and case_dir.is_dir()
 
+    case_cfg = json.loads((case_dir / "case_config.json").read_text(encoding="utf-8"))
+    # Free-air rear wing: wake boxes wrap wing vertically instead of plunging to domain floor
+    near_wake = next(r for r in case_cfg["mesh_params"]["refinement_regions"] if r["name"] == "nearWakeBox")
+    assert near_wake["min"][1] > 0.0
+    # Gap-safe prism stack stays well below max_stack_m
+    assert case_cfg["layers"]["_resolved"]["stack"] <= case_cfg["layers"]["max_stack_m"] + 1e-6
+
     snappy = (case_dir / "system" / "snappyHexMeshDict").read_text(encoding="utf-8")
     assert "multiRegionFeatureSnap true;" in snappy
 
@@ -73,6 +89,36 @@ def test_live_rapidfoam_case_generation(tmp_path: Path) -> None:
     assert "--exclude=cpu-dx360m4-[01-02]" in run_sh or "cpu-dx360m4-[01-02]" in run_sh
     assert "module load GCC/11.3.0" in run_sh
     assert "module load OpenMPI/4.1.4-GCC-11.3.0" in run_sh
+
+
+@pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
+def test_live_front_wing_ground_and_gap_clamp(tmp_path: Path) -> None:
+    fw_path = Path(__file__).resolve().parents[1] / "studies" / "front_wing_ground.json"
+    study = StudyConfig.from_json(fw_path)
+    design = study.build_design({"flap1.slot_gap": 0.005})
+    geom = build_wing_geometry(design)
+
+    stl_paths, _ = export_wing_stls(geom, tmp_path / "stl_fw", verify=True)
+    case_dir = generate_case(
+        design,
+        study.cfd,
+        stl_paths,
+        tmp_path / "case_fw",
+        project_dir=tmp_path,
+        fidelity="fast",
+        reconstruct="none",
+    )
+    assert case_dir is not None and case_dir.is_dir()
+
+    case_cfg = json.loads((case_dir / "case_config.json").read_text(encoding="utf-8"))
+    assert case_cfg["domain_box"]["min"][1] == pytest.approx(0.0)
+    near_wake = next(r for r in case_cfg["mesh_params"]["refinement_regions"] if r["name"] == "nearWakeBox")
+    assert near_wake["min"][1] <= 0.0
+    assert case_cfg["layers"]["_resolved"]["ground_layers"] is True
+    # 5 mm slot gap -> max_stack_m = 1.25 mm -> clamps the 1.35 mm default stack
+    assert case_cfg["layers"]["max_stack_m"] == pytest.approx(0.00125)
+    assert case_cfg["layers"]["_resolved"]["gap_clamped"] is True
+    assert case_cfg["layers"]["_resolved"]["stack"] <= 0.00125 + 1e-6
 
 
 def test_series_stats_distinguishes_limit_cycle_from_drift() -> None:
@@ -139,10 +185,19 @@ def _write_mock_case(
         clines.append(f"{t}\t{drag/245.0:.6f}\t{df/245.0:.6f}\t{cm_pitch:.6f}")
     (cdir / "coefficient.dat").write_text("\n".join(clines) + "\n", encoding="utf-8")
 
+    ydir = case_dir / "postProcessing" / "yPlus" / "0"
+    ydir.mkdir(parents=True, exist_ok=True)
+    ylines = [
+        "# Time\tpatch\tmin\tmax\taverage",
+        f"{len(force_rows)}\tmainplane\t1.2\t38.5\t14.0",
+        f"{len(force_rows)}\tflap1\t0.8\t46.2\t18.0",
+    ]
+    (ydir / "yPlus.dat").write_text("\n".join(ylines) + "\n", encoding="utf-8")
+
 
 @pytest.mark.skipif(not _rapidfoam_importable(), reason="rapidfoam sibling package not on PYTHONPATH")
 def test_evaluator_drift_limit_cycle_and_divergence_gate(tmp_path: Path) -> None:
-    # 1. Stationary limit-cycle completed run -> FEASIBLE with finite sem and CoP
+    # 1. Stationary limit-cycle completed run -> FEASIBLE with finite sem, CoP, and y+
     lc_rows = [
         (i + 1, 25.0 + 0.4 * math.sin(i * 0.4), 75.0 + 1.5 * math.sin(i * 0.4))
         for i in range(250)
@@ -157,6 +212,8 @@ def test_evaluator_drift_limit_cycle_and_divergence_gate(tmp_path: Path) -> None
     assert res_lc.cm == pytest.approx(-0.20, abs=1e-3)
     # cop_z = cofr_z + (2 * moment_mx) / downforce_N = -0.15 + (-15.0 / 150.0) = -0.25
     assert res_lc.cop_z == pytest.approx(-0.25, abs=0.01)
+    assert res_lc.yplus_mean == pytest.approx(16.0, abs=0.1)
+    assert res_lc.yplus_max == pytest.approx(46.2, abs=0.1)
 
     # 2. High-drift completed run -> INFEASIBLE (hidden constraint)
     drift_rows = [(i + 1, 25.0 + 0.05 * i, 60.0 + 0.25 * i) for i in range(250)]

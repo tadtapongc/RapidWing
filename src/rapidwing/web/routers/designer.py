@@ -312,6 +312,21 @@ def upload_airfoil_dat(req: AirfoilUploadRequest) -> dict[str, Any]:
     }
 
 
+def _preview_domain_box(study: StudyConfig, geom: Any) -> dict[str, list[float]]:
+    if study.cfd.domain_box is not None:
+        return study.cfd.domain_box.to_dict()
+    rb = geom.rules_box
+    ex = max(rb.max[0] - rb.min[0], 0.2)
+    ey = max(rb.max[1] - rb.min[1], 0.2)
+    ez = max(rb.max[2] - rb.min[2], 0.2)
+    is_ground = study.cfd.ground_mode == "moving" or study.wing_type == "front"
+    y_min = 0.0 if is_ground else round(rb.min[1] - 3.0 * ey, 3)
+    return {
+        "min": [0.0, y_min, round(rb.min[2] - 6.0 * ez, 3)],
+        "max": [round(rb.max[0] + 3.0 * ex, 3), round(rb.max[1] + 3.0 * ey, 3), round(rb.max[2] + 3.0 * ez, 3)],
+    }
+
+
 @router.post("/design/preview")
 def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
     """Build WingGeometry + run <15 ms rules gate and return 2D contours, gaps, and box data."""
@@ -414,7 +429,7 @@ def preview_design(req: DesignPreviewRequest) -> dict[str, Any]:
         "rules_box": geom.rules_box.to_dict(),
         "keepout_boxes": [b.to_dict() for b in geom.keepout_boxes],
         "constraints": constraints.to_dict(),
-        "domain_box": study.cfd.domain_box.to_dict(),
+        "domain_box": _preview_domain_box(study, geom),
         "ground_mode": study.cfd.ground_mode,
         "endplate_zy": ep_zy,
         "footplate_box": geom.footplate_box.to_dict() if geom.footplate_box is not None else None,
@@ -454,7 +469,7 @@ def preview_stl_bundle(req: DesignPreviewRequest) -> dict[str, Any]:
     return {
         "design_hash": design.content_hash(),
         "elapsed_ms": round((time.perf_counter() - t0) * 1e3, 1),
-        "domain_box": study.cfd.domain_box.to_dict(),
+        "domain_box": _preview_domain_box(study, geom),
         "rules_box": geom.rules_box.to_dict(),
         "ground_mode": study.cfd.ground_mode,
         "parts": parts_out,

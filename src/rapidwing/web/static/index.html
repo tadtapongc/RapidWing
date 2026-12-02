@@ -502,8 +502,8 @@
                     <input type="number" id="cfd-nprocs" step="1" min="1" max="128">
                   </div>
                   <div class="form-field">
-                    <label>Base Cell Size (m)</label>
-                    <input type="number" id="cfd-base-cell" step="0.005" min="0.01" max="0.2">
+                    <label>Base Cell Size (m, blank=auto)</label>
+                    <input type="number" id="cfd-base-cell" step="0.005" min="0.01" max="0.2" placeholder="auto">
                   </div>
                   <div class="form-field">
                     <label>Max Surface Level</label>
@@ -516,23 +516,28 @@
                 </div>
 
                 <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Wind Tunnel Domain Box (m) — updates 3D Domain view</div>
-                  <div class="mini-grid-3">
-                    <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1"></div>
-                    <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1"></div>
-                    <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2"></div>
-                    <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1"></div>
-                    <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1"></div>
-                    <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2"></div>
+                  <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
+                    <span class="muted" style="font-weight:600;">Wind Tunnel Domain Box (m)</span>
+                    <label class="muted" style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+                      <input type="checkbox" id="cfd-domain-auto" checked> Auto-scale to wing
+                    </label>
+                  </div>
+                  <div class="mini-grid-3" id="cfd-domain-inputs">
+                    <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1" placeholder="auto"></div>
+                    <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1" placeholder="auto"></div>
+                    <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2" placeholder="auto"></div>
+                    <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1" placeholder="auto"></div>
+                    <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1" placeholder="auto"></div>
+                    <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2" placeholder="auto"></div>
                   </div>
                 </div>
 
                 <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border-subtle);">
-                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Center of Rotation CofR (m) &amp; Optimizer Quality Gates</div>
+                  <div class="muted" style="margin-bottom:5px; font-weight:600;">Center of Rotation CofR (m, blank=auto) &amp; Optimizer Quality Gates</div>
                   <div class="mini-grid-3">
-                    <div class="form-field"><label>CofR X (m)</label><input type="number" id="cfd-cofr-x" step="0.05"></div>
-                    <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05"></div>
-                    <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05"></div>
+                    <div class="form-field"><label>CofR X (m)</label><input type="number" id="cfd-cofr-x" step="0.05" placeholder="auto"></div>
+                    <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05" placeholder="auto"></div>
+                    <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05" placeholder="auto"></div>
                     <div class="form-field"><label>Min Downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
                     <div class="form-field"><label>Max Drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
                     <div class="form-field"><label>Max Std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>

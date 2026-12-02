@@ -468,17 +468,22 @@ class CfdConfig:
     ground_mode: Literal["slip", "moving", "fixed"] = "slip"
     turbulence_intensity: float = 0.005
     force_refs: dict[str, Any] = field(
-        default_factory=lambda: {"Aref": 1.0, "lRef": 1.0, "CofR": [0.0, 0.85, -0.15]}
+        default_factory=lambda: {"Aref": 1.0, "lRef": 1.0, "CofR": "auto"}
     )
-    domain_box: Box3D = field(
-        default_factory=lambda: Box3D(min=(0.0, -1.5, -4.5), max=(2.0, 2.5, 2.0))
-    )
-    base_cell_size: float = 0.045
+    domain_box: Box3D | None = None
+    base_cell_size: float | None = None
     mesh_params: dict[str, Any] = field(
-        default_factory=lambda: {"auto_gap": True, "max_surface_level": 6}
+        default_factory=lambda: {
+            "auto_gap": True,
+            "auto_size": True,
+            "auto_feature_angle": True,
+            "max_surface_level": 6,
+        }
     )
     snap: dict[str, Any] = field(default_factory=lambda: {"multiRegionFeatureSnap": True})
-    layers: dict[str, Any] = field(default_factory=dict)
+    layers: dict[str, Any] = field(
+        default_factory=lambda: {"n_layers": 4, "expansion_ratio": 1.15, "y_plus_target": 30}
+    )
     n_procs: int = 16
     slurm: dict[str, Any] = field(
         default_factory=lambda: {
@@ -495,6 +500,10 @@ class CfdConfig:
         raw_gm = data.get("ground_mode")
         if raw_gm is None:
             raw_gm = "moving" if data.get("ground", False) else "slip"
+        raw_db = data.get("domain_box")
+        parsed_db = Box3D.from_dict(raw_db) if isinstance(raw_db, dict) else None
+        raw_bc = data.get("base_cell_size")
+        parsed_bc = None if raw_bc in (None, "auto", "") else float(raw_bc)
         return cls(
             explore_fidelity=str(data.get("explore_fidelity", "fast")),
             verify_fidelity=str(data.get("verify_fidelity", "standard")),
@@ -503,17 +512,18 @@ class CfdConfig:
             ground_mode=raw_gm,  # type: ignore[arg-type]
             turbulence_intensity=float(data.get("turbulence_intensity", 0.005)),
             force_refs=dict(
-                data.get("force_refs", {"Aref": 1.0, "lRef": 1.0, "CofR": [0.0, 0.85, -0.15]})
+                data.get("force_refs", {"Aref": 1.0, "lRef": 1.0, "CofR": "auto"})
             ),
-            domain_box=(
-                Box3D.from_dict(data["domain_box"])
-                if data.get("domain_box") is not None
-                else Box3D(min=(0.0, -1.5, -4.5), max=(2.0, 2.5, 2.0))
+            domain_box=parsed_db,
+            base_cell_size=parsed_bc,
+            mesh_params=dict(
+                data.get(
+                    "mesh_params",
+                    {"auto_gap": True, "auto_size": True, "auto_feature_angle": True, "max_surface_level": 6},
+                )
             ),
-            base_cell_size=float(data.get("base_cell_size", 0.045)),
-            mesh_params=dict(data.get("mesh_params", {"auto_gap": True, "max_surface_level": 6})),
             snap=dict(data.get("snap", {"multiRegionFeatureSnap": True})),
-            layers=dict(data.get("layers", {})),
+            layers=dict(data.get("layers", {"n_layers": 4, "expansion_ratio": 1.15, "y_plus_target": 30})),
             n_procs=int(data.get("n_procs", 16)),
             slurm=dict(data.get("slurm", {"exclude": "cpu-dx360m4-[01-02]"})),
         )
@@ -527,8 +537,8 @@ class CfdConfig:
             "ground_mode": self.ground_mode,
             "turbulence_intensity": self.turbulence_intensity,
             "force_refs": dict(self.force_refs),
-            "domain_box": self.domain_box.to_dict(),
-            "base_cell_size": self.base_cell_size,
+            "domain_box": self.domain_box.to_dict() if self.domain_box is not None else "auto",
+            "base_cell_size": self.base_cell_size if self.base_cell_size is not None else "auto",
             "mesh_params": dict(self.mesh_params),
             "snap": dict(self.snap),
             "layers": dict(self.layers),
