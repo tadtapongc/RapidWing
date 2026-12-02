@@ -52,6 +52,14 @@ class CaseRunner(ABC):
     def cancel(self, handle: RunHandle) -> None:
         """Cancel a running or queued job."""
 
+    def reattach(self, case_dir: str | Path, job_id: str) -> RunHandle | None:
+        """Rebuild a handle for a job submitted by an earlier, interrupted process.
+
+        Returns ``None`` when this backend cannot track jobs across processes; the
+        caller should then evaluate ``case_dir`` as it stands.
+        """
+        return None
+
     def wait(self, handle: RunHandle, *, poll_interval_s: float = 15.0) -> RunResult:
         """Block until ``handle`` completes."""
         while True:
@@ -158,6 +166,10 @@ class SlurmRunner(CaseRunner):
         job_id = self._sbatch_submit(cdir)
         return RunHandle(case_dir=cdir, job_id=job_id, backend="slurm", attempts=1)
 
+    def reattach(self, case_dir: str | Path, job_id: str) -> RunHandle:
+        """SLURM job IDs outlive the submitting process, so polling can simply resume."""
+        return RunHandle(case_dir=Path(case_dir).resolve(), job_id=str(job_id), backend="slurm")
+
     def _query_slurm_state(self, job_id: str) -> tuple[str, int | None]:
         sq = subprocess.run(
             ["squeue", "-j", job_id, "-h", "-o", "%T"],
@@ -255,6 +267,16 @@ class SshSlurmRunner(CaseRunner):
             backend="ssh_slurm",
             attempts=1,
             remote_case_dir=remote_dir,
+        )
+
+    def reattach(self, case_dir: str | Path, job_id: str) -> RunHandle:
+        """Resume polling a remote SLURM job (remote dir is derived exactly as in ``submit``)."""
+        cdir = Path(case_dir).resolve()
+        return RunHandle(
+            case_dir=cdir,
+            job_id=str(job_id),
+            backend="ssh_slurm",
+            remote_case_dir=f"{self.remote_cases_root}/{cdir.name}",
         )
 
     def _download_postproc(self, handle: RunHandle) -> None:

@@ -118,6 +118,15 @@ Proposer selection (`build_proposer`):
 
 If a proposer returns no valid candidate, the driver falls back to Sobol.
 
+**Resuming after an interruption.** Each stage starts with `_recover_orphans(stage)`, which
+handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
+- `PENDING` (never submitted): the row is discarded so the design can be retried.
+- `RUNNING`, and the runner can `reattach()` (both SLURM runners): polling resumes as if
+  the job had just been submitted.
+- `RUNNING`, and the runner cannot reattach (`LocalRunner`): the case is evaluated as it
+  is on disk. A usable or diverged result is recorded. Anything else (the run was killed)
+  is discarded, so it neither counts as a CFD failure nor uses up budget.
+
 ### 3.4 Execution modes
 
 - **Mode A (workstation → cluster):** `rapidwing optimize --runner ssh ...` or the Studio's
@@ -167,9 +176,9 @@ If a proposer returns no valid candidate, the driver falls back to Sobol.
 | `cad/step_exporter.py` | `export_wing_step` (needs `build123d`) and `compute_stl_step_hausdorff_mm`. |
 | `cfd/rapidfoam_adapter.py` | `build_rapidfoam_config` builds a RapidFOAM config dict from (design, `CfdConfig`, fidelity). `generate_case`, `evaluate_rapidfoam_case`, `preview_rapidfoam_plan`, `generate_grid_study_cases`. |
 | `cfd/evaluator.py` | `evaluate_trial` → `TrialResult`. `compute_series_stats` gives `(mean, std_pct, drift_pct, sem)` with a lag-1 autocorrelation effective sample size. |
-| `cfd/runner.py` | `CaseRunner` ABC: `submit` → `RunHandle`, `poll` → `RunResult` or `None` while running, `cancel`, `wait`. |
+| `cfd/runner.py` | `CaseRunner` ABC: `submit` → `RunHandle`, `poll` → `RunResult` or `None` while running, `cancel`, `wait`, and `reattach(case_dir, job_id)` → `RunHandle`, or `None` if jobs can't be tracked across processes. |
 | `cfd/screen_2d.py` | Stage 0 2D Gmsh + `simpleFoam` cases and `lift_2d_bounds_to_3d` (adds an upper AoA margin, CLI default 8°). |
-| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance`. |
+| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance`. `discard_trial` deletes a row that never produced a verdict. |
 | `optimize/objectives.py` | `pareto_front`, `compute_hypervolume_2d`, `lap_time_score` (`J = DF − k·Drag`), `select_top_k_for_verification`, `fidelity_rank_correlation`. |
 | `optimize/report.py` | `generate_study_report` → `<run>/report/` containing `report.md`, `pareto.csv`, `all_trials.csv`, `pareto_iso_laptime.svg`, `summary.json` and `winners/`. |
 

@@ -698,6 +698,60 @@ class OptimizationDriver:
         rec = self.store.mark_running(rec.trial_id, case_dir=str(case_dir), job_id=handle.job_id)
         return rec, handle
 
+    def _safe_evaluate(self, case_dir: Path) -> TrialResult:
+        try:
+            return self.evaluator_fn(case_dir, self.study)
+        except Exception as exc:
+            return TrialResult(
+                case_dir=str(case_dir),
+                case_name=case_dir.name,
+                status="error",
+                usable=False,
+                feasible=False,
+                infeasible_reason=f"evaluator_error({exc})",
+            )
+
+    def _recover_orphans(self, stage: str) -> dict[int, tuple[TrialRecord, RunHandle]]:
+        """Re-adopt trials an interrupted earlier process left ``PENDING``/``RUNNING``.
+
+        - ``PENDING`` (never submitted): discarded so the design can be retried.
+        - ``RUNNING`` with a re-attachable job (SLURM): polled again like any active trial.
+        - ``RUNNING`` without one (local runs): the case is evaluated as it stands. A usable
+          or diverged result is recorded; anything else (killed before finishing) is
+          discarded, because an interrupted run says nothing about the design and must
+          not train the feasibility model or use up the CFD budget.
+
+        Assumes a single optimizer process per ``study.db`` (the store's contract).
+        """
+        active: dict[int, tuple[TrialRecord, RunHandle]] = {}
+        orphans = self.store.list_trials(
+            self.study.study_name, stage=stage, states=("PENDING", "RUNNING")
+        )
+        n_reattached = n_recorded = n_discarded = 0
+        for rec in orphans:
+            if rec.state == "PENDING" or not rec.case_dir or not rec.job_id:
+                self.store.discard_trial(rec.trial_id)
+                n_discarded += 1
+                continue
+            handle = self.runner.reattach(Path(rec.case_dir), rec.job_id)
+            if handle is not None:
+                active[rec.trial_id] = (rec, handle)
+                n_reattached += 1
+                continue
+            eval_res = self._safe_evaluate(Path(rec.case_dir))
+            if eval_res.usable or eval_res.status == "diverged":
+                self.store.record_cfd_result(rec.trial_id, eval_res)
+                n_recorded += 1
+            else:
+                self.store.discard_trial(rec.trial_id)
+                n_discarded += 1
+        if orphans:
+            log.info(
+                "Recovered %d interrupted %s trial(s): %d re-attached, %d recorded, %d discarded",
+                len(orphans), stage, n_reattached, n_recorded, n_discarded,
+            )
+        return active
+
     def _collect_finished(
         self,
         active: dict[int, tuple[TrialRecord, RunHandle]],
@@ -710,17 +764,7 @@ class OptimizationDriver:
                 continue
             done_ids.append(tid)
             if run_res.state in {"COMPLETED", "FAILED"}:
-                try:
-                    eval_res = self.evaluator_fn(handle.case_dir, self.study)
-                except Exception as exc:
-                    eval_res = TrialResult(
-                        case_dir=str(handle.case_dir),
-                        case_name=handle.case_dir.name,
-                        status="error",
-                        usable=False,
-                        feasible=False,
-                        infeasible_reason=f"evaluator_error({exc})",
-                    )
+                eval_res = self._safe_evaluate(handle.case_dir)
             else:
                 eval_res = TrialResult(
                     case_dir=str(handle.case_dir),
@@ -744,7 +788,7 @@ class OptimizationDriver:
         dispatch = self.study.optimization.dispatch
         fidelity = self.study.cfd.explore_fidelity
 
-        active: dict[int, tuple[TrialRecord, RunHandle]] = {}
+        active = self._recover_orphans("explore")
 
         while True:
             if active:
@@ -836,7 +880,7 @@ class OptimizationDriver:
         )
 
         max_conc = max(1, self.study.optimization.max_concurrent)
-        active: dict[int, tuple[TrialRecord, RunHandle]] = {}
+        active = self._recover_orphans("verify")
         queue = list(selected)
 
         while queue or active:
@@ -883,6 +927,14 @@ class OptimizationDriver:
         mode: str = "drs" if self.study.wing_type == "rear" else "dive"
         stage_name = f"multipoint_{mode}"
         ver_fidelity = fidelity or self.study.cfd.verify_fidelity
+
+        # Finish off-design runs an interrupted earlier process left behind, so the
+        # provenance lookup below finds their final records instead of stale RUNNING rows.
+        recovered = self._recover_orphans(stage_name)
+        while recovered:
+            self._collect_finished(recovered)
+            if recovered:
+                time.sleep(self.poll_interval_s)
 
         # Prefer already-verified Stage 2 trials as nominal baseline, else Stage 1 Pareto winners
         verify_trials = [

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from rapidwing.cfd.evaluator import TrialResult
-from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult
+from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult, SlurmRunner, SshSlurmRunner
 from rapidwing.optimize.driver import (
     BoTorchQLogNEHVIProposer,
     DesignSpaceCodec,
@@ -427,3 +427,148 @@ def test_optuna_proposer_with_hidden_constraints() -> None:
     ]
     cands = proposer.propose(study, codec, history, [], n_candidates=2)
     assert len(cands) == 2
+
+
+# ---------------------------------------------------------------------------
+# Resume after an interruption while CFD jobs are still in flight
+# ---------------------------------------------------------------------------
+
+
+class _Interrupted(Exception):
+    """Stands in for Ctrl+C / a dropped SSH session while jobs are running."""
+
+
+class _InterruptingRunner(MockAsyncRunner):
+    """Submits normally, then 'crashes' the driver on the first poll."""
+
+    def poll(self, handle: RunHandle) -> RunResult | None:
+        raise _Interrupted
+
+
+class _ReattachingRunner(MockAsyncRunner):
+    """Mock SLURM-like backend whose jobs outlive the submitting process."""
+
+    def __init__(self) -> None:
+        super().__init__(polls_to_finish=2)
+        self.reattached: list[str] = []
+
+    def reattach(self, case_dir: str | Path, job_id: str) -> RunHandle:
+        self.reattached.append(job_id)
+        self._remaining[job_id] = 2  # still running for one more poll
+        return RunHandle(case_dir=Path(case_dir), job_id=job_id, backend="mock")
+
+
+def _small_async_study() -> StudyConfig:
+    base = StudyConfig.from_json(STUDY_PATH)
+    opt = replace(
+        base.optimization,
+        dispatch="async",
+        max_concurrent=4,
+        warmup_sobol_trials=4,
+        n_trials=6,
+    )
+    return replace(base, optimization=opt)
+
+
+def _driver(study: StudyConfig, run_dir: Path, runner: CaseRunner, evaluator=_mock_aero_evaluator):
+    return OptimizationDriver(
+        study,
+        run_dir,
+        runner,
+        sampler="scipy",
+        seed=11,
+        poll_interval_s=0.0,
+        case_builder_fn=_mock_case_builder,
+        evaluator_fn=evaluator,
+    )
+
+
+def _interrupt_with_jobs_in_flight(study: StudyConfig, run_dir: Path) -> list[TrialRecord]:
+    with _driver(study, run_dir, _InterruptingRunner()) as drv:
+        with pytest.raises(_Interrupted):
+            drv.run_exploration()
+        orphans = drv.store.list_trials(study.study_name, stage="explore", states=("RUNNING",))
+    assert len(orphans) == 4  # max_concurrent jobs were in flight
+    return orphans
+
+
+def test_resume_reattaches_running_jobs_instead_of_stranding_them(tmp_path: Path) -> None:
+    study = _small_async_study()
+    run_dir = tmp_path / "resume_reattach"
+    orphans = _interrupt_with_jobs_in_flight(study, run_dir)
+
+    runner = _ReattachingRunner()
+    with _driver(study, run_dir, runner) as drv:
+        trials = drv.run_exploration()
+
+    assert sorted(runner.reattached) == sorted(o.job_id for o in orphans)
+    by_id = {t.trial_id: t for t in trials}
+    # Interrupted trials got their real results instead of staying RUNNING forever
+    for o in orphans:
+        assert by_id[o.trial_id].state in ("COMPLETE", "CFD_FAILED")
+    assert not [t for t in trials if t.state in ("PENDING", "RUNNING")]
+    cfd = [t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]
+    assert len(cfd) == study.optimization.n_trials
+    hashes = [t.provenance_hash for t in cfd]
+    assert len(hashes) == len(set(hashes))
+
+
+def test_resume_without_reattach_records_finished_cases_and_retries_dead_ones(tmp_path: Path) -> None:
+    study = _small_async_study()
+    run_dir = tmp_path / "resume_local"
+    orphans = _interrupt_with_jobs_in_flight(study, run_dir)
+
+    # Two jobs finished before the crash, two were killed mid-run (no results on disk)
+    finished_ids = {orphans[0].trial_id, orphans[1].trial_id}
+    killed_ids = {orphans[2].trial_id, orphans[3].trial_id}
+    killed_dirs = {str(Path(o.case_dir)) for o in orphans[2:]}
+
+    def evaluator(case_dir: Path, s: StudyConfig) -> TrialResult:
+        if str(Path(case_dir)) in killed_dirs:
+            # Run was killed mid-way: RapidFOAM reports no usable data
+            return TrialResult(
+                case_dir=str(case_dir),
+                case_name=case_dir.name,
+                status="no_data",
+                usable=False,
+                feasible=False,
+                infeasible_reason="unusable_case(status=no_data)",
+            )
+        return _mock_aero_evaluator(case_dir, s)
+
+    # A stale PENDING row (crash between create_trial and submit) must not block anything
+    with StudyStore(run_dir / "study.db") as store:
+        stale = store.create_trial(
+            study_name=study.study_name,
+            stage="explore",
+            fidelity="fast",
+            state="PENDING",
+            sampler="sobol",
+            params={"mainplane.aoa_deg": 5.0},
+            design_hash="stale",
+            provenance_hash="stale",
+        )
+
+    # Default CaseRunner.reattach() returns None, like LocalRunner
+    with _driver(study, run_dir, MockAsyncRunner(polls_to_finish=2), evaluator) as drv:
+        trials = drv.run_exploration()
+
+    ids = {t.trial_id for t in trials}
+    assert finished_ids <= ids  # finished-before-crash results were kept
+    assert not (killed_ids & ids)  # killed runs were discarded, not marked infeasible
+    assert stale.trial_id not in ids
+    assert not [t for t in trials if t.state in ("PENDING", "RUNNING")]
+    cfd = [t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]
+    assert len(cfd) == study.optimization.n_trials  # discarded slots were refilled
+
+
+def test_slurm_runners_reattach_handles(tmp_path: Path) -> None:
+    case = tmp_path / "exp_0007_fast" / "case"
+    h = SlurmRunner().reattach(case, "12345")
+    assert (h.job_id, h.backend, h.case_dir) == ("12345", "slurm", case.resolve())
+
+    ssh = SshSlurmRunner(object(), remote_cases_root="/work/rw_runs/")
+    h2 = ssh.reattach(case, "678")
+    assert h2.backend == "ssh_slurm"
+    assert h2.remote_case_dir == "/work/rw_runs/case"
+

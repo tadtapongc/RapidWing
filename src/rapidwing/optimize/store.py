@@ -372,6 +372,14 @@ class StudyStore:
         self._conn.commit()
         return self.get_trial(trial_id)
 
+    def discard_trial(self, trial_id: int) -> None:
+        """Delete a trial row that never produced a usable verdict (e.g. interrupted mid-run).
+
+        Frees its CFD budget slot and its provenance hash so the design can be retried.
+        """
+        self._conn.execute("DELETE FROM trials WHERE trial_id = ?", (trial_id,))
+        self._conn.commit()
+
     def record_cfd_result(self, trial_id: int, result: TrialResult) -> TrialRecord:
         state = "COMPLETE" if result.feasible else "CFD_FAILED"
         self._conn.execute(
