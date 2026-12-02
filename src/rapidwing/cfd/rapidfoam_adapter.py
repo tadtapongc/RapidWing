@@ -139,7 +139,8 @@ def build_rapidfoam_config(
     layers_cfg = copy.deepcopy(cfd_cfg.layers)
     layers_cfg.setdefault("n_layers", 4)
     layers_cfg.setdefault("expansion_ratio", 1.15)
-    layers_cfg.setdefault("y_plus_target", 30)
+    if "y_plus_target" not in layers_cfg and "first_layer_thickness" not in layers_cfg:
+        layers_cfg["y_plus_target"] = 30
     if has_ground:
         layers_cfg.setdefault("ground_layers", True)
 
@@ -210,6 +211,12 @@ def build_rapidfoam_config(
 
     slurm_cfg = copy.deepcopy(cfd_cfg.slurm)
 
+    parallel_cfg: dict[str, Any] = {"n_procs": int(cfd_cfg.n_procs)}
+    if cfd_cfg.parallel:
+        for k, v in cfd_cfg.parallel.items():
+            if v not in (None, ""):
+                parallel_cfg[k] = v
+
     sym_plane = float(domain_ov["symmetry_plane"]) if domain_ov.get("symmetry_plane") is not None else 0.0
     cfg: dict[str, Any] = {
         "case_name": case_name or design.name,
@@ -230,9 +237,7 @@ def build_rapidfoam_config(
         "force_refs": force_refs,
         "mesh_params": mesh_params,
         "snap": snap_cfg,
-        "parallel": {
-            "n_procs": int(cfd_cfg.n_procs),
-        },
+        "parallel": parallel_cfg,
         "solver": solver_cfg,
         "monitor": monitor_cfg,
         "field_outputs": field_outputs_cfg,

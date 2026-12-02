@@ -365,11 +365,28 @@ def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
     raw["cfd"]["mesh_regions"] = {
         "flap2": {"surface_level": [4, 6], "edge_level": 6, "n_layers": 5},
     }
-    raw["cfd"]["solver"] = {"end_time": 1200}
+    raw["cfd"]["mesh_params"].update({
+        "near_wake_level": 3,
+        "far_wake_level": 2,
+        "feature_cells": 4.0,
+        "grading": "auto",
+        "grading_ratio": 2.5,
+    })
+    raw["cfd"]["layers"]["y_plus_fit"] = True
+    raw["cfd"]["solver"] = {"end_time": 1200, "purge_write": 1}
+    raw["cfd"]["parallel"] = {"method": "hierarchical"}
+    raw["cfd"]["field_outputs"] = {"field_min_max": False}
 
     plan = cfd_plan_preview(PlanPreviewRequest(study_config=raw))
     assert plan["valid"] is True
     assert plan["solver"]["end_time"] == 1200
+    assert plan["solver"]["purge_write"] == 1
+    assert plan["rapidfoam_config"]["parallel"]["method"] == "hierarchical"
+    assert plan["rapidfoam_config"]["field_outputs"]["field_min_max"] is False
+    near_wake = next(r for r in plan["mesh_params"]["refinement_regions"] if r["name"] == "nearWakeBox")
+    far_wake = next(r for r in plan["mesh_params"]["refinement_regions"] if r["name"] == "farWakeBox")
+    assert near_wake["level"] == 3
+    assert far_wake["level"] == 2
     assert plan["mesh_params"]["base_cell_size"] == pytest.approx(0.0375)
     assert len(plan["mesh_params"]["refinement_regions"]) >= 2
     flap2 = next(p for p in plan["per_surface"] if p["name"] == "flap2")

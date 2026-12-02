@@ -492,6 +492,7 @@ class CfdConfig:
     solver: dict[str, Any] = field(default_factory=dict)
     monitor: dict[str, Any] = field(default_factory=dict)
     field_outputs: dict[str, Any] = field(default_factory=dict)
+    parallel: dict[str, Any] = field(default_factory=dict)
     n_procs: int = 16
     slurm: dict[str, Any] = field(
         default_factory=lambda: {
@@ -547,6 +548,7 @@ class CfdConfig:
             solver=dict(data.get("solver") or {}),
             monitor=dict(data.get("monitor") or {}),
             field_outputs=dict(data.get("field_outputs") or {}),
+            parallel=dict(data.get("parallel") or {}),
             n_procs=int(data.get("n_procs", 16)),
             slurm=dict(data.get("slurm", {"exclude": "cpu-dx360m4-[01-02]"})),
         )
@@ -570,7 +572,7 @@ class CfdConfig:
         }
         if self.domain_mode != "rules_box":
             out["domain_mode"] = self.domain_mode
-        for key in ("domain", "mesh_regions", "fluid", "turbulence", "solver", "monitor", "field_outputs"):
+        for key in ("domain", "mesh_regions", "fluid", "turbulence", "solver", "monitor", "field_outputs", "parallel"):
             val = getattr(self, key)
             if val:
                 out[key] = dict(val)

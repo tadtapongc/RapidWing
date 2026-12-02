@@ -252,10 +252,14 @@ class CfdSetupController {
     document.getElementById('cfd-surf-min')?.addEventListener('change', updateSurfPair);
     document.getElementById('cfd-surf-max')?.addEventListener('change', updateSurfPair);
     this._bindOptNum('cfd-edge-level', (v) => this._setNested('mesh_params', 'edge_level', v === null ? null : Math.round(v)), true);
+    this._bindOptNum('cfd-near-wake', (v) => this._setNested('mesh_params', 'near_wake_level', v === null ? null : Math.round(v)), true);
+    this._bindOptNum('cfd-far-wake', (v) => this._setNested('mesh_params', 'far_wake_level', v === null ? null : Math.round(v)), true);
+    this._bindOptNum('cfd-feature-cells', (v) => this._setNested('mesh_params', 'feature_cells', v), true);
     document.getElementById('cfd-grading')?.addEventListener('change', (e) => {
       this._setNested('mesh_params', 'grading', e.target.value === 'off' ? null : e.target.value);
       this._notify(true);
     });
+    this._bindOptNum('cfd-grading-ratio', (v) => this._setNested('mesh_params', 'grading_ratio', v), true);
     this._bindOptNum('cfd-feature-angle', (v) => this._setNested('mesh_params', 'resolveFeatureAngle', v), true);
 
     const bindMeshBool = (id, section, key) => {
@@ -276,17 +280,43 @@ class CfdSetupController {
       this._notify(true);
     });
 
+    document.getElementById('cfd-bl-mode')?.addEventListener('change', (e) => {
+      const mode = e.target.value;
+      const cfd = this._cfd();
+      if (!cfd) return;
+      if (!cfd.layers) cfd.layers = {};
+      if (mode === 'yplus') {
+        cfd.layers.relativeSizes = false;
+        delete cfd.layers.first_layer_thickness;
+        if (cfd.layers.y_plus_target == null) cfd.layers.y_plus_target = 30;
+      } else if (mode === 'absolute') {
+        cfd.layers.relativeSizes = false;
+        cfd.layers.y_plus_target = null;
+        if (cfd.layers.first_layer_thickness == null) cfd.layers.first_layer_thickness = 0.0003;
+      } else {
+        cfd.layers.relativeSizes = true;
+        cfd.layers.y_plus_target = null;
+        if (cfd.layers.first_layer_thickness == null) cfd.layers.first_layer_thickness = 0.3;
+      }
+      this.renderFromDraft();
+      this._notify(true);
+    });
     this._bindOptNum('cfd-bl-nlayers', (v) => this._setNested('layers', 'n_layers', v === null ? null : Math.max(0, Math.round(v))), true);
     this._bindOptNum('cfd-bl-exp', (v) => this._setNested('layers', 'expansion_ratio', v), true);
     this._bindOptNum('cfd-bl-yplus', (v) => this._setNested('layers', 'y_plus_target', v), true);
+    this._bindOptNum('cfd-bl-first', (v) => this._setNested('layers', 'first_layer_thickness', v), true);
+    this._bindOptNum('cfd-bl-minthick', (v) => this._setNested('layers', 'min_thickness', v), true);
+    this._bindOptNum('cfd-bl-minratio', (v) => this._setNested('layers', 'min_thickness_ratio', v), true);
     this._bindOptNum('cfd-bl-maxstack', (v) => this._setNested('layers', 'max_stack_m', v === null ? null : Math.round((v / 1000.0) * 1e6) / 1e6), true);
     this._bindOptNum('cfd-bl-gnd-nlayers', (v) => this._setNested('layers', 'ground_n_layers', v === null ? null : Math.max(0, Math.round(v))), true);
     bindMeshBool('cfd-bl-gnd-en', 'layers', 'ground_layers');
     bindMeshBool('cfd-bl-twopass', 'layers', 'two_pass');
+    bindMeshBool('cfd-bl-yplusfit', 'layers', 'y_plus_fit');
 
     // Sub-tab 5: Solver, Monitor, Force Refs, Field Outputs & SLURM
     this._bindOptNum('cfd-solver-endtime', (v) => this._setNested('solver', 'end_time', v === null ? null : Math.round(v)), true);
     this._bindOptNum('cfd-solver-write', (v) => this._setNested('solver', 'write_interval', v === null ? null : Math.round(v)), false);
+    this._bindOptNum('cfd-solver-purge', (v) => this._setNested('solver', 'purge_write', v === null ? null : Math.max(0, Math.round(v))), false);
     document.getElementById('cfd-solver-reconstruct')?.addEventListener('change', (e) => {
       this._setNested('solver', 'reconstruct', e.target.value || null);
       this._notify(false);
@@ -294,6 +324,7 @@ class CfdSetupController {
     this._bindOptNum('cfd-mon-window', (v) => this._setNested('monitor', 'window', v === null ? null : Math.round(v)), false);
     this._bindOptNum('cfd-mon-thresh', (v) => this._setNested('monitor', 'threshold', v), false);
     this._bindOptNum('cfd-mon-miniters', (v) => this._setNested('monitor', 'min_iters', v === null ? null : Math.round(v)), false);
+    bindMeshBool('cfd-mon-faildiv', 'monitor', 'fail_on_divergence');
 
     this._bindOptNum('cfd-ref-aref', (v) => this._setNested('force_refs', 'Aref', v === null ? 1.0 : v), false);
     this._bindOptNum('cfd-ref-lref', (v) => this._setNested('force_refs', 'lRef', v === null ? 1.0 : v), false);
@@ -315,12 +346,18 @@ class CfdSetupController {
     }
     bindMeshBool('cfd-fo-yplus', 'field_outputs', 'y_plus');
     bindMeshBool('cfd-fo-wss', 'field_outputs', 'wall_shear_stress');
+    bindMeshBool('cfd-fo-minmax', 'field_outputs', 'field_min_max');
     bindMeshBool('cfd-fo-vort', 'field_outputs', 'vorticity');
 
     this._bindNum('cfd-nprocs', (v) => {
       const cfd = this._cfd();
       if (cfd) cfd.n_procs = Math.max(1, Math.round(v));
     }, false);
+    document.getElementById('cfd-parallel-method')?.addEventListener('change', (e) => {
+      this._setNested('parallel', 'method', e.target.value === 'scotch' ? null : e.target.value);
+      this._notify(false);
+    });
+    this._bindOptNum('cfd-slurm-cpus', (v) => this._setNested('slurm', 'cpus_per_task', v === null ? null : Math.max(1, Math.round(v))), false);
     const bindSlurmStr = (id, key) => {
       document.getElementById(id)?.addEventListener('change', (e) => {
         const val = e.target.value.trim();
@@ -466,28 +503,42 @@ class CfdSetupController {
     setVal('cfd-surf-min', Array.isArray(mp.surface_level) ? mp.surface_level[0] : '');
     setVal('cfd-surf-max', Array.isArray(mp.surface_level) ? mp.surface_level[1] : '');
     setVal('cfd-edge-level', mp.edge_level ?? '');
+    setVal('cfd-near-wake', mp.near_wake_level ?? '');
+    setVal('cfd-far-wake', mp.far_wake_level ?? '');
+    setVal('cfd-feature-cells', mp.feature_cells ?? '');
     setVal('cfd-grading', mp.grading || 'off');
+    setVal('cfd-grading-ratio', mp.grading_ratio ?? '');
     setVal('cfd-feature-angle', mp.resolveFeatureAngle ?? '');
     setChk('cfd-auto-gap', mp.auto_gap !== false);
     setChk('cfd-auto-size', mp.auto_size !== false);
     setChk('cfd-auto-fangle', mp.auto_feature_angle !== false);
     setChk('cfd-multiregion-snap', (cfd.snap || {}).multiRegionFeatureSnap !== false);
 
+    let blMode = 'yplus';
+    if (ly.relativeSizes === true) blMode = 'relative';
+    else if (ly.y_plus_target == null && ly.first_layer_thickness != null) blMode = 'absolute';
+    setVal('cfd-bl-mode', blMode);
     setVal('cfd-bl-nlayers', ly.n_layers ?? 4);
     setVal('cfd-bl-exp', ly.expansion_ratio ?? 1.15);
-    setVal('cfd-bl-yplus', ly.y_plus_target ?? 30);
+    setVal('cfd-bl-yplus', ly.y_plus_target ?? '');
+    setVal('cfd-bl-first', ly.first_layer_thickness ?? '');
+    setVal('cfd-bl-minthick', ly.min_thickness ?? '');
+    setVal('cfd-bl-minratio', ly.min_thickness_ratio ?? '');
     setVal('cfd-bl-maxstack', (typeof ly.max_stack_m === 'number') ? +(ly.max_stack_m * 1000).toFixed(3) : '');
     setVal('cfd-bl-gnd-nlayers', ly.ground_n_layers ?? '');
     setChk('cfd-bl-gnd-en', ly.ground_layers ?? (cfd.ground_mode === 'moving'));
     setChk('cfd-bl-twopass', ly.two_pass !== false);
+    setChk('cfd-bl-yplusfit', !!ly.y_plus_fit);
 
     // Solver, Refs & SLURM
     setVal('cfd-solver-endtime', sl.end_time ?? '');
     setVal('cfd-solver-write', sl.write_interval ?? '');
+    setVal('cfd-solver-purge', sl.purge_write ?? '');
     setVal('cfd-solver-reconstruct', sl.reconstruct ?? '');
     setVal('cfd-mon-window', mn.window ?? '');
     setVal('cfd-mon-thresh', mn.threshold ?? '');
     setVal('cfd-mon-miniters', mn.min_iters ?? '');
+    setChk('cfd-mon-faildiv', mn.fail_on_divergence !== false);
 
     setVal('cfd-ref-aref', fr.Aref ?? 1.0);
     setVal('cfd-ref-lref', fr.lRef ?? 1.0);
@@ -497,9 +548,13 @@ class CfdSetupController {
     setVal('cfd-cofr-z', cofrArr ? cofrArr[2] : '');
     setChk('cfd-fo-yplus', fo.y_plus !== false);
     setChk('cfd-fo-wss', fo.wall_shear_stress !== false);
+    setChk('cfd-fo-minmax', fo.field_min_max !== false);
     setChk('cfd-fo-vort', !!fo.vorticity);
 
+    const par = cfd.parallel || {};
     setVal('cfd-nprocs', cfd.n_procs ?? 16);
+    setVal('cfd-parallel-method', par.method || 'scotch');
+    setVal('cfd-slurm-cpus', slurm.cpus_per_task ?? '');
     setVal('cfd-slurm-partition', slurm.partition ?? '');
     setVal('cfd-slurm-qos', slurm.qos ?? '');
     setVal('cfd-slurm-time', slurm.time ?? '');
