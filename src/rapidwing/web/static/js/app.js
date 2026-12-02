@@ -1236,6 +1236,27 @@ async function initStudio() {
     saveDraftStudy(state.currentStudy ? state.currentStudy.file : 'custom_wing.json');
   });
 
+  // Which optimizer method a study would really use where it runs ("auto" may fall back).
+  const samplerStatus = document.getElementById('opt-sampler-status');
+  const clearSamplerStatus = () => { samplerStatus.textContent = ''; samplerStatus.style.color = ''; };
+  document.getElementById('opt-sampler').addEventListener('change', clearSamplerStatus);
+  document.getElementById('opt-mode').addEventListener('change', clearSamplerStatus);
+  document.getElementById('btn-check-sampler').addEventListener('click', async () => {
+    const mode = document.getElementById('opt-mode').value;
+    const sampler = document.getElementById('opt-sampler').value;
+    samplerStatus.style.color = '';
+    samplerStatus.textContent = mode === 'remote_detached'
+      ? 'Checking on the cluster (first check can take ~30 s)…' : 'Checking…';
+    try {
+      const r = await api(`/api/runs/sampler-check?mode=${encodeURIComponent(mode)}&sampler=${encodeURIComponent(sampler)}`);
+      samplerStatus.textContent = `On ${r.where}: ${r.label}${r.best ? ' ✓ best available' : ''}${r.hint ? ' — ' + r.hint : ''}`;
+      samplerStatus.style.color = r.best ? 'var(--accent-success)' : 'var(--accent-warning)';
+    } catch (err) {
+      samplerStatus.textContent = `Check failed: ${err.message}`;
+      samplerStatus.style.color = 'var(--accent-danger)';
+    }
+  });
+
   document.getElementById('btn-start-optimize').addEventListener('click', async () => {
     try {
       const res = await api('/api/runs/start-optimize', {

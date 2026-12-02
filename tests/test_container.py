@@ -205,3 +205,23 @@ def test_sobol_fallback_is_recorded_as_sobol(tmp_path: Path) -> None:
     assert len(samplers) == 4
     assert "always_empty" not in samplers
     assert set(samplers) == {"sobol"}
+
+
+def test_describe_sampler_says_when_botorch_is_missing_and_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    import rapidwing.optimize.driver as drv
+
+    monkeypatch.setattr(drv, "botorch_available", lambda: False)
+    plain = drv.describe_sampler("auto")
+    assert plain["best"] is False and plain["proposer"] in ("optuna", "scipy_hvi")
+    assert "RAPIDWING_CONTAINER" in plain["hint"]
+
+    class _WithBotorch(_LocalEnv):
+        def has_modules(self, modules: Sequence[str]) -> bool:
+            return True
+
+    via_image = drv.describe_sampler("auto", container=_WithBotorch(image="/work/rw-env"))
+    assert via_image["proposer"] == "qlognehvi@container" and via_image["best"] is True
+    assert via_image["hint"] is None and via_image["container"] == "/work/rw-env"
+
+    broken = drv.describe_sampler("qlognehvi", container=_FailingEnv(image="/bad"))
+    assert broken["best"] is False and "/bad" in broken["hint"]

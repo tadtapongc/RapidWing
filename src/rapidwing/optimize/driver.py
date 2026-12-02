@@ -651,6 +651,42 @@ def build_proposer(
     raise ValueError(f"Unknown sampler {sampler_name!r}")
 
 
+SAMPLER_LABELS = {
+    "qlognehvi": "BoTorch qLogNEHVI",
+    "qlognehvi@container": "BoTorch qLogNEHVI (in the Apptainer image)",
+    "optuna": "Optuna TPE",
+    "scipy_hvi": "SciPy RBF surrogate",
+}
+
+
+def describe_sampler(sampler_name: str = "auto", *, container: ContainerEnv | None = None) -> dict[str, Any]:
+    """Which proposer ``build_proposer`` picks on this machine, and why. Used by the Studio's check.
+
+    ``best`` is true when it is BoTorch qLogNEHVI, the most sample-efficient option for a few
+    dozen noisy two-objective CFD trials; otherwise ``hint`` says how to get it.
+    """
+    prop = build_proposer(sampler_name, container=container)
+    best = prop.name.startswith("qlognehvi")
+    hint = None
+    if not best:
+        if container is None:
+            hint = ("BoTorch cannot run here. On the cluster, set RAPIDWING_CONTAINER to the unpacked "
+                    "Apptainer image (container/README.md).")
+        else:
+            hint = (f"The container {container.image} could not run BoTorch (see the log for why). "
+                    "Check the path and RAPIDWING_APPTAINER.")
+    return {
+        "requested": sampler_name,
+        "proposer": prop.name,
+        "label": SAMPLER_LABELS.get(prop.name, prop.name),
+        "best": best,
+        "botorch_native": botorch_available(),
+        "optuna": optuna_available(),
+        "container": container.image if container else None,
+        "hint": hint,
+    }
+
+
 CaseBuilderFn = Callable[[WingDesign, StudyConfig, Path, str, str], Path]
 EvaluatorFn = Callable[[Path, StudyConfig], TrialResult]
 

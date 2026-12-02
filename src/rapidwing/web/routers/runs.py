@@ -22,7 +22,8 @@ from rapidwing.cfd.rapidfoam_adapter import generate_case
 from rapidwing.cfd.runner import LocalRunner, SshSlurmRunner
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
-from rapidwing.optimize.driver import DesignSpaceCodec, OptimizationDriver
+from rapidwing.optimize.container import ContainerEnv
+from rapidwing.optimize.driver import DesignSpaceCodec, OptimizationDriver, describe_sampler
 from rapidwing.optimize.objectives import (
     compute_hypervolume_2d,
     fidelity_rank_correlation,
@@ -61,7 +62,9 @@ class StartOptimizeRequest(BaseModel):
     n_trials: int = 48
     warmup_sobol_trials: int = 16
     max_concurrent: int = 4
-    sampler: Literal["auto", "qlognehvi", "optuna", "scipy"] = "optuna"
+    # "auto" = the best one available where the optimizer runs: BoTorch (natively or in the
+    # Apptainer image), then Optuna TPE, then SciPy. See /sampler-check.
+    sampler: Literal["auto", "qlognehvi", "optuna", "scipy"] = "auto"
     mode: Literal["remote_detached", "local_ssh", "local_run"] = "remote_detached"
     verify: bool = True
     multipoint: bool = True
@@ -486,6 +489,46 @@ def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
     return {"job": job.to_dict()}
 
 
+_SAMPLERS = ("auto", "qlognehvi", "optuna", "scipy")
+
+
+def _remote_sampler_check_cmd(root: str, sampler: str) -> str:
+    """Shell command that prints ``describe_sampler`` as JSON on the cluster, as the CLI would see it.
+
+    It runs in the same kind of SSH shell as the detached launch, so ``RAPIDWING_CONTAINER`` and
+    ``RAPIDWING_APPTAINER`` come from the user's ``~/.bashrc`` exactly as they will for the study.
+    """
+    return (
+        f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+        "import json\n"
+        "from rapidwing.optimize.container import ContainerEnv\n"
+        "from rapidwing.optimize.driver import describe_sampler\n"
+        f"print(json.dumps(describe_sampler({sampler!r}, container=ContainerEnv.resolve())))\n"
+        "PY\n"
+    )
+
+
+@router.get("/sampler-check")
+def check_sampler(mode: str = "remote_detached", sampler: str = "auto") -> dict[str, Any]:
+    """Report which optimizer method a study launched in ``mode`` would really use."""
+    if sampler not in _SAMPLERS:
+        raise HTTPException(status_code=400, detail=f"Unknown sampler {sampler!r}")
+    if mode != "remote_detached":
+        # local_ssh and local_run both run the driver in this Studio process.
+        return {"where": "this computer", **describe_sampler(sampler, container=ContainerEnv.resolve())}
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to check the HPC optimizer")
+    ssh = studio_state.get_ssh_client()
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    # The first check imports torch and BoTorch inside the image, which can take ~30 s.
+    rc, out, err = ssh.run_command(_remote_sampler_check_cmd(root, sampler), timeout=180.0)
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("{")]
+    if rc != 0 or not lines:
+        detail = (err or out).strip()[-800:]
+        raise HTTPException(status_code=500, detail=f"Sampler check failed on the cluster: {detail}")
+    return {"where": "the cluster", **json.loads(lines[-1])}
+
+
 @router.post("/start-optimize")
 def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
     """Launch multi-objective optimization (default: detached overnight on HPC, or local SSH/BoTorch)."""
@@ -519,7 +562,9 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             extra_flags.append("--verify")
         if req.multipoint:
             extra_flags.append("--multipoint")
-        sampler = req.sampler if req.sampler != "qlognehvi" else "optuna"
+        # Passed through as chosen. On the cluster, BoTorch runs in the Apptainer image named by
+        # RAPIDWING_CONTAINER in the remote shell's environment; without it the CLI falls back.
+        sampler = req.sampler
 
         # Use a clean heredoc + Python Popen(start_new_session=True, close_fds=True) so:
         #   1) No shell quoting pitfalls
@@ -596,14 +641,20 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
                     remote_cases_root=remote_root,
                     exclude=study.cfd.slurm.get("exclude"),
                 )
-            job.append_log(f"Starting {study.study_name} (mode={req.mode}, sampler={req.sampler})")
-            with OptimizationDriver(study, out_dir, runner, sampler=req.sampler, poll_interval_s=15.0) as drv:
+            container = ContainerEnv.resolve()
+            with OptimizationDriver(
+                study, out_dir, runner, sampler=req.sampler, poll_interval_s=15.0, container=container
+            ) as drv:
+                job.append_log(
+                    f"Starting {study.study_name} (mode={req.mode}, sampler={req.sampler} -> "
+                    f"{drv.active_proposer.name})"
+                )
                 drv.run_exploration(n_trials=req.n_trials)
                 if req.verify:
                     drv.run_verification()
                 if req.multipoint:
                     drv.run_multipoint_verification()
-            generate_study_report(study, out_dir, export_winners=True, export_step=False)
+            generate_study_report(study, out_dir, export_winners=True, export_step=False, container=container)
             job.status = "completed"
             job.message = "Optimization and Pareto report completed"
         except Exception as exc:
