@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# RapidWing installs RapidFOAM from a sibling checkout (../RapidFOAM). CI pins it to the
+# commit the cluster runs, so a RapidFOAM change cannot break RapidWing's CI unannounced.
+# Bump RAPIDFOAM_REF deliberately when RapidWing should follow a new RapidFOAM.
+env:
+  RAPIDFOAM_REF: 31450a0d8bd7abd1878118fa6260e39667b5cb75  # RapidFOAM main, 2026-12-03
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff
+      - run: ruff check src tests
+
+  test:
+    name: Test (${{ matrix.os }} · Py ${{ matrix.python-version }} · ${{ matrix.extras-name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Core only: proves everything works without the optional extras (lazy imports).
+          # Python 3.10 matches the cluster's module.
+          - { os: ubuntu-latest, python-version: "3.10", extras: "dev", extras-name: core }
+          # Optuna + Studio: the extras whose tests otherwise skip on the dev machine.
+          - { os: ubuntu-latest, python-version: "3.10", extras: "dev,hpc,web", extras-name: hpc+web }
+          - { os: ubuntu-latest, python-version: "3.14", extras: "dev,hpc,web", extras-name: hpc+web }
+          - { os: windows-latest, python-version: "3.14", extras: "dev,hpc,web", extras-name: hpc+web }
+
+    steps:
+      - name: Checkout RapidWing
+        uses: actions/checkout@v4
+        with:
+          path: RapidWing
+
+      - name: Checkout RapidFOAM (pinned sibling)
+        uses: actions/checkout@v4
+        with:
+          repository: tadtapongc/RapidFOAM
+          ref: ${{ env.RAPIDFOAM_REF }}
+          path: RapidFOAM
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./RapidFOAM
+          pip install -e "./RapidWing[${{ matrix.extras }}]"
+
+      - name: Check the extras really installed
+        if: matrix.extras-name == 'hpc+web'
+        run: python -c "import optuna, fastapi; print('optuna', optuna.__version__, '| fastapi', fastapi.__version__)"
+
+      - name: Run tests
+        working-directory: RapidWing
+        run: python -m pytest -rs

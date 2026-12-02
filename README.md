@@ -1,5 +1,7 @@
 # RapidWing
 
+[![CI](https://github.com/tadtapongc/RapidWing/actions/workflows/ci.yml/badge.svg)](https://github.com/tadtapongc/RapidWing/actions/workflows/ci.yml)
+
 Parametric **Formula Student (FSAE / FSG) multi-element Front & Rear Wing** CAD generator and multi-objective CFD optimization framework, cleanly coupled to [RapidFOAM](https://github.com/tadtapongc/RapidFOAM) (OpenFOAM v2606).
 
 ---

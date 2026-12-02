@@ -335,7 +335,18 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   - STL↔STEP Hausdorff parity (`.[step]`)
 - `test_web_studio.py` calls the router functions directly (no HTTP client) and is skipped
   when FastAPI isn't installed (`.[web]`).
-- There is **no CI, linter or type-checker config** in the repo. The test suite is the only gate.
+- **CI** (`.github/workflows/ci.yml`) runs on every push and PR to `main`:
+  - `ruff check src tests` (rules E/W/F/I/B, line length 120, as in RapidFOAM; B905 is off).
+  - pytest on Linux with core only (Python 3.10, the cluster's version) to prove the optional
+    extras really are optional, and with `.[hpc,web]` on Linux 3.10/3.14 and Windows 3.14 so the
+    Optuna and Studio tests run. BoTorch, build123d and gmsh tests still skip in CI.
+  - RapidFOAM is checked out as a sibling at the pinned commit `RAPIDFOAM_REF`. Bump it on
+    purpose when RapidWing should follow a newer RapidFOAM.
+- There is no type checker.
+- `test_architecture.py` enforces the import rules from CLAUDE.md (layers, cluster-safe
+  `geometry`/`cad`, RapidFOAM only via `cfd/`, lazy optional extras, web stack only in `web/`).
+  Existing exceptions are listed in its `KNOWN_DEBT` with a reason; fixing one means deleting
+  its entry (a stale entry fails the test).
 
 | File | Covers |
 | :--- | :--- |
@@ -347,6 +358,7 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 | `test_rapidfoam_adapter.py` | config building, domain/base cell, case generation, evaluator stats |
 | `test_optimizer.py` | store, provenance dedupe, async driver with mock CFD, proposers |
 | `test_phase3.py` | front wing stations/footplate, multipoint, 2D screen and bound lifting |
+| `test_architecture.py` | import boundaries and optional-extra laziness (AST scan of `src/`) |
 | `test_web_studio.py` | Studio router functions (preview, STL/zip, CFD plan, runs) |
 
 ---
