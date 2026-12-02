@@ -406,3 +406,52 @@ def test_slurm_runner_submits_without_the_virtualenv(tmp_path: Path, monkeypatch
     assert handle.job_id == "4242"
     env = mock_run.call_args.kwargs["env"]
     assert "VIRTUAL_ENV" not in env and "PYTHONPATH" not in env
+
+
+@pytest.mark.parametrize(
+    ("feasible", "status", "job_id", "active", "expected"),
+    [
+        # A sweep case still running has partial ("incomplete") results: it must not read as failed.
+        (False, "incomplete", "336771", {"336771": "RUNNING"}, "RUNNING"),
+        (False, "no_data", "336771", {"336771": "PENDING"}, "PENDING"),
+        (False, "no_data", "336771", {"336771": "CONFIGURING"}, "PENDING"),
+        # The job left the queue: judge by the result.
+        (True, "converged", "336771", {}, "COMPLETE"),
+        (False, "incomplete", "336771", {"999": "RUNNING"}, "CFD_FAILED"),
+        (False, "no_data", "336771", {}, "CFD_FAILED"),
+        (False, "converged", None, {}, "CFD_FAILED"),
+        # No queue to ask (e.g. a local sweep): partial or missing data may still be running.
+        (False, "incomplete", "336771", None, "RUNNING"),
+        (False, "no_data", None, None, "RUNNING"),
+        (False, "diverged", "336771", None, "CFD_FAILED"),
+        (True, "converged", None, None, "COMPLETE"),
+    ],
+)
+def test_sweep_trial_state_asks_the_queue_before_the_results(feasible, status, job_id, active, expected) -> None:
+    from rapidwing.cfd.runner import sweep_trial_state
+
+    assert sweep_trial_state(feasible=feasible, status=status, job_id=job_id, active_jobs=active) == expected
+
+
+def test_active_slurm_jobs_parses_squeue_and_reports_when_it_cannot(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from rapidwing.cfd import runner
+
+    def fake_run(cmd, **kwargs):
+        assert cmd[0] == "squeue" and "-u" in cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="336753|RUNNING\n336771|PENDING\n\n", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    assert runner.active_slurm_jobs() == {"336753": "RUNNING", "336771": "PENDING"}
+
+    def no_slurm(cmd, **kwargs):
+        raise FileNotFoundError("squeue")
+
+    monkeypatch.setattr(runner.subprocess, "run", no_slurm)
+    assert runner.active_slurm_jobs() is None
+
+    monkeypatch.setattr(
+        runner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="error")
+    )
+    assert runner.active_slurm_jobs() is None
