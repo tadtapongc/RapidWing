@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+import warnings
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -329,6 +330,32 @@ class OptunaProposer(CandidateProposer):
     def __init__(self, seed: int = 42) -> None:
         self.seed = seed
 
+    @staticmethod
+    def build_sampler(seed: int) -> Any:
+        """Return a sampler that learns from trials rebuilt from the store on every call.
+
+        The Optuna study is recreated from ``history`` each time, so the sampler must be
+        stateless. NSGA-II is not: trials added with ``add_trial`` carry no generation, so it
+        stays in its random first generation (population 50) and never optimizes. TPE models
+        all completed trials directly and handles the small budgets CFD studies have.
+        """
+        import optuna
+
+        def _constraints_func(trial: Any) -> tuple[float]:
+            c = trial.user_attrs.get("cfd_constraint", 0.0)
+            return (float(c),)
+
+        with warnings.catch_warnings():
+            # Optuna >= 5 deprecates constraints_func in favour of Trial.set_constraint,
+            # which frozen trials rebuilt with create_trial cannot use. It still works until v7.
+            warnings.simplefilter("ignore", FutureWarning)
+            warnings.simplefilter("ignore", getattr(optuna.exceptions, "ExperimentalWarning", Warning))
+            return optuna.samplers.TPESampler(
+                seed=seed,
+                multivariate=True,
+                constraints_func=_constraints_func,
+            )
+
     def propose(
         self,
         study: StudyConfig,
@@ -345,14 +372,7 @@ class OptunaProposer(CandidateProposer):
             for k, lo, hi in zip(codec.keys, codec.lo, codec.hi)
         }
 
-        def _constraints_func(trial: Any) -> tuple[float]:
-            c = trial.user_attrs.get("cfd_constraint", 0.0)
-            return (float(c),)
-
-        sampler = optuna.samplers.NSGAIISampler(
-            seed=self.seed + len(history),
-            constraints_func=_constraints_func,
-        )
+        sampler = self.build_sampler(seed=self.seed + len(history))
         op_study = optuna.create_study(directions=["maximize", "minimize"], sampler=sampler)
 
         for rec in history:
@@ -378,7 +398,9 @@ class OptunaProposer(CandidateProposer):
 
         out: list[dict[str, float]] = []
         for _ in range(n_candidates * 16):
-            trial = op_study.ask(dists)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                trial = op_study.ask(dists)
             params = {k: float(trial.params[k]) for k in codec.keys}
             ok, _r, _m = _check_geometry_valid(study, params)
             if ok:

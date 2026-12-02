@@ -116,7 +116,11 @@ Proposer selection (`build_proposer`):
 | :--- | :--- | :--- |
 | `auto` (CLI default) | BoTorch → Optuna → SciPy, first one available | — |
 | `qlognehvi` | `BoTorchQLogNEHVIProposer` (`ModelListGP`, `train_Yvar = sem²`, feasibility GP) | `SciPySurrogateProposer` + warning |
-| `optuna` | `OptunaProposer` | `SciPySurrogateProposer` + warning |
+| `optuna` | `OptunaProposer` (multivariate TPE; CFD failures as a constraint) | `SciPySurrogateProposer` + warning |
+
+`OptunaProposer` rebuilds its Optuna study from the store on every call, so its sampler must
+be stateless. Don't switch it to NSGA-II: rebuilt trials carry no generation, so NSGA-II never
+leaves its random first generation (population 50) within a CFD-sized budget.
 | `scipy` | `SciPySurrogateProposer` (RBF surrogate + hypervolume) | — |
 
 If a proposer returns no valid candidate, the driver falls back to Sobol.

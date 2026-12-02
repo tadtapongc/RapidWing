@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from rapidwing.cfd.evaluator import TrialResult
@@ -427,6 +428,48 @@ def test_optuna_proposer_with_hidden_constraints() -> None:
     ]
     cands = proposer.propose(study, codec, history, [], n_candidates=2)
     assert len(cands) == 2
+
+
+@pytest.mark.skipif(not optuna_available(), reason="Optional [hpc] optuna extra not installed")
+def test_optuna_proposer_learns_from_history() -> None:
+    # Regression: the proposer used NSGA-II, rebuilt from the store on every call. Rebuilt
+    # trials carry no generation, so NSGA-II stayed in its random first generation (population
+    # 50) and a 48-trial study never optimized. The sampler must model past results.
+    import optuna
+
+    assert isinstance(OptunaProposer.build_sampler(seed=0), optuna.samplers.TPESampler)
+
+    study = StudyConfig.from_json(STUDY_PATH)
+    codec = DesignSpaceCodec(study.design_space)
+    first = codec.keys[0]
+    lo, hi = study.design_space[first]
+    rng = np.random.default_rng(0)
+    history = []
+    for i in range(30):
+        u = rng.uniform(0.0, 1.0, size=codec.dim)
+        params = codec.decode(u)
+        x = (params[first] - lo) / (hi - lo)
+        # Raising the first parameter adds downforce at no drag cost: the front is at x = 1.
+        history.append(
+            TrialRecord(
+                trial_id=i + 1,
+                study_name=study.study_name,
+                stage="explore",
+                fidelity="fast",
+                state="COMPLETE",
+                sampler="sobol",
+                params=params,
+                design_hash=f"d{i}",
+                provenance_hash=f"p{i}",
+                feasible=True,
+                downforce_N=200.0 + 200.0 * x,
+                drag_N=80.0,
+            )
+        )
+    cands = OptunaProposer(seed=1).propose(study, codec, history, [], n_candidates=8)
+    assert cands
+    mean_x = float(np.mean([(c[first] - lo) / (hi - lo) for c in cands]))
+    assert mean_x > 0.6, f"proposals ignore the history (mean normalised {first} = {mean_x:.2f})"
 
 
 # ---------------------------------------------------------------------------
