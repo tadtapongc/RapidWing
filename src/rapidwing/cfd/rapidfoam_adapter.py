@@ -193,6 +193,13 @@ def build_rapidfoam_config(
         solver_cfg.setdefault("reconstruct", reconstruct)
     else:
         solver_cfg.setdefault("reconstruct", "latest")
+    # Robustness defaults:
+    # - Keep only 1 time directory per rank during exploration (reconstruct="none") to halve HPC disk usage.
+    # - Give fast trials a 1000-iter ceiling (early-stop convergence monitor still stops clean trials at ~450-650 iters).
+    if solver_cfg.get("reconstruct") == "none":
+        solver_cfg.setdefault("purge_write", 1)
+    if resolved_fidelity == "fast":
+        solver_cfg.setdefault("end_time", 1000)
 
     monitor_cfg: dict[str, Any] = {"fail_on_divergence": True}
     if cfd_cfg.monitor:

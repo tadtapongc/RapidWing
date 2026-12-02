@@ -38,6 +38,8 @@ def test_build_rapidfoam_config_contract() -> None:
     assert cfg["domain_box"]["min"] == pytest.approx([0.0, -1.6, -5.0])
     assert cfg["domain_box"]["max"] == pytest.approx([2.0, 3.3, 2.5])
     assert cfg["solver"]["reconstruct"] == "none"
+    assert cfg["solver"]["purge_write"] == 1
+    assert cfg["solver"]["end_time"] == 1000
     assert cfg["mesh_params"]["base_cell_size"] == pytest.approx(0.0375)
     assert cfg["mesh_params"]["auto_gap"] is True
     assert cfg["mesh_params"]["auto_size"] is True
