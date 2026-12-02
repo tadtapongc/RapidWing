@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install ruff
-      - run: ruff check src tests
+      - run: ruff check src tests container
 
   test:
     name: Test (${{ matrix.os }} · Py ${{ matrix.python-version }} · ${{ matrix.extras-name }})

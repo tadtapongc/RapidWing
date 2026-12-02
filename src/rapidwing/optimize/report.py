@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from pathlib import Path
 from typing import Any, Sequence
 
 from rapidwing.cad.step_exporter import build123d_available, export_wing_step
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.geometry.wing import build_wing_geometry
+from rapidwing.optimize.container import ContainerEnv, export_step_in_container
 from rapidwing.optimize.objectives import (
     compute_hypervolume_2d,
     fidelity_rank_correlation,
@@ -19,6 +21,8 @@ from rapidwing.optimize.objectives import (
 )
 from rapidwing.optimize.store import StudyStore, TrialRecord
 from rapidwing.schema import StudyConfig
+
+log = logging.getLogger(__name__)
 
 
 def _write_csv(path: Path, rows: Sequence[dict[str, Any]]) -> None:
@@ -206,8 +210,12 @@ def generate_study_report(
     *,
     export_winners: bool = True,
     export_step: bool = False,
+    container: ContainerEnv | None = None,
 ) -> dict[str, Any]:
-    """Generate full Pareto report (CSVs, SVG plot, Markdown report, summary JSON, winner CADs)."""
+    """Generate full Pareto report (CSVs, SVG plot, Markdown report, summary JSON, winner CADs).
+
+    STEP export uses build123d in-process when installed, else ``container`` (an Apptainer image).
+    """
     wdir = Path(work_dir)
     rep_dir = wdir / "report"
     rep_dir.mkdir(parents=True, exist_ok=True)
@@ -299,9 +307,16 @@ def generate_study_report(
                 encoding="utf-8",
             )
             step_file: str | None = None
-            if export_step and build123d_available():
-                sp = export_wing_step(geom, w_sub / f"{design.name}.step")
-                step_file = str(sp)
+            if export_step:
+                step_path = w_sub / f"{design.name}.step"
+                if build123d_available():
+                    step_file = str(export_wing_step(geom, step_path))
+                elif container is not None:
+                    step_file = str(
+                        export_step_in_container(container, study, rec.params, design.name, step_path)
+                    )
+                elif rank == 1:
+                    log.warning("STEP export skipped: build123d not installed and no --container given")
             winner_entries.append(
                 {
                     "rank": rank,

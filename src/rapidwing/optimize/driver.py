@@ -20,6 +20,8 @@ from rapidwing.cfd.rapidfoam_adapter import generate_case
 from rapidwing.cfd.runner import CaseRunner, RunHandle
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
+from rapidwing.optimize.container import WORKER as CONTAINER_WORKER
+from rapidwing.optimize.container import ContainerEnv, record_to_json
 from rapidwing.optimize.objectives import (
     compute_hypervolume_2d,
     fidelity_rank_correlation,
@@ -410,6 +412,59 @@ class OptunaProposer(CandidateProposer):
         return out
 
 
+class ContainerProposer(CandidateProposer):
+    """Run another proposer (BoTorch by default) inside an Apptainer image, one subprocess per call.
+
+    For the cluster, whose glibc 2.17 cannot run current torch/BoTorch (see ``optimize/container.py``).
+    Failures raise ``ContainerError`` instead of returning no candidates: an empty answer would make
+    the driver fall back to Sobol and the study would quietly stop optimizing. Studies resume after
+    a crash, so failing loudly is the safer choice.
+    """
+
+    def __init__(self, env: ContainerEnv, inner: str = "qlognehvi", *, seed: int = 42,
+                 timeout_s: float = 1800.0) -> None:
+        self.env = env
+        self.inner = inner
+        self.seed = seed
+        self.timeout_s = timeout_s
+        self.name = f"{inner}@container"
+
+    def propose(
+        self,
+        study: StudyConfig,
+        codec: DesignSpaceCodec,
+        history: Sequence[TrialRecord],
+        running: Sequence[TrialRecord],
+        n_candidates: int,
+    ) -> list[dict[str, float]]:
+        import json
+        import tempfile
+
+        request = {
+            "study": study.to_dict(),
+            "sampler": self.inner,
+            # A fresh process each call: vary the seed with progress, like the in-process proposers.
+            "seed": self.seed + len(history),
+            "n_candidates": int(n_candidates),
+            "history": [record_to_json(r) for r in history],
+            "running": [record_to_json(r) for r in running],
+        }
+        with tempfile.TemporaryDirectory(prefix="rw-propose-") as td:
+            req_path = Path(td) / "request.json"
+            resp_path = Path(td) / "response.json"
+            req_path.write_text(json.dumps(request, default=str), encoding="utf-8")
+            self.env.run(
+                ["-m", CONTAINER_WORKER, "propose", str(req_path), str(resp_path)],
+                binds=[td],
+                timeout_s=self.timeout_s,
+            )
+            response = json.loads(resp_path.read_text(encoding="utf-8"))
+        keys = set(codec.keys)
+        cands = [{k: float(v) for k, v in c.items() if k in keys} for c in response["candidates"]]
+        log.info("%s proposed %d candidate(s) via %s", self.name, len(cands), response.get("proposer"))
+        return cands
+
+
 class SciPySurrogateProposer(CandidateProposer):
     """Built-in pure-NumPy/SciPy RBF surrogate + 2D HVI + feasibility + X_pending proposer."""
 
@@ -553,19 +608,38 @@ class SciPySurrogateProposer(CandidateProposer):
         return chosen_params
 
 
-def build_proposer(sampler_name: str, *, seed: int = 42) -> CandidateProposer:
-    """Resolve requested sampler ('auto' | 'qlognehvi' | 'optuna' | 'scipy')."""
+def build_proposer(
+    sampler_name: str,
+    *,
+    seed: int = 42,
+    container: ContainerEnv | None = None,
+) -> CandidateProposer:
+    """Resolve requested sampler ('auto' | 'qlognehvi' | 'optuna' | 'scipy').
+
+    BoTorch runs in-process when installed. Otherwise, with a ``container`` that has torch and
+    BoTorch, it runs there (``ContainerProposer``); only then come the fallbacks.
+    """
     key = sampler_name.strip().lower()
-    if key == "auto":
+
+    def _botorch() -> CandidateProposer | None:
         if botorch_available():
             return BoTorchQLogNEHVIProposer(seed=seed)
+        if container is not None and container.has_modules(["torch", "botorch"]):
+            return ContainerProposer(container, "qlognehvi", seed=seed)
+        return None
+
+    if key == "auto":
+        prop = _botorch()
+        if prop is not None:
+            return prop
         if optuna_available():
             return OptunaProposer(seed=seed)
         return SciPySurrogateProposer(seed=seed)
     if key == "qlognehvi":
-        if botorch_available():
-            return BoTorchQLogNEHVIProposer(seed=seed)
-        log.warning("BoTorch/PyTorch not installed; falling back to SciPySurrogateProposer")
+        prop = _botorch()
+        if prop is not None:
+            return prop
+        log.warning("BoTorch/PyTorch not available (nor in a container); falling back to SciPySurrogateProposer")
         return SciPySurrogateProposer(seed=seed)
     if key == "optuna":
         if optuna_available():
@@ -626,6 +700,7 @@ class OptimizationDriver:
         poll_interval_s: float = 5.0,
         case_builder_fn: CaseBuilderFn | None = None,
         evaluator_fn: EvaluatorFn | None = None,
+        container: ContainerEnv | None = None,
     ) -> None:
         self.study = study
         self.work_dir = Path(work_dir)
@@ -634,7 +709,9 @@ class OptimizationDriver:
         self.poll_interval_s = poll_interval_s
         self.codec = DesignSpaceCodec(study.design_space)
         self.warmup_proposer = SobolProposer(seed=seed)
-        self.active_proposer = build_proposer(sampler or study.optimization.sampler, seed=seed)
+        self.active_proposer = build_proposer(
+            sampler or study.optimization.sampler, seed=seed, container=container
+        )
         self.case_builder_fn = case_builder_fn or _default_case_builder
         self.evaluator_fn = evaluator_fn or _default_evaluator
         self.rw_sha, self.rf_sha = detect_repo_shas()
@@ -912,16 +989,20 @@ class OptimizationDriver:
                         target_cfd - curr_used,
                     )
                     cands = prop.propose(self.study, self.codec, history, running, batch_q)
+                    used = prop
                     if not cands:
                         # Fallback to Sobol if active proposer could not find valid geometry
-                        cands = self.warmup_proposer.propose(self.study, self.codec, history, running, batch_q)
+                        used = self.warmup_proposer
+                        log.warning("%s proposed no valid candidate; falling back to %s", prop.name, used.name)
+                        cands = used.propose(self.study, self.codec, history, running, batch_q)
                     for params in cands:
                         submitted = self._submit_candidate(
                             params,
                             stage="explore",
                             fidelity=fidelity,
                             reconstruct="none",
-                            sampler_name=prop.name,
+                            # Record who actually proposed it, so fallbacks don't pass as optimizer trials.
+                            sampler_name=used.name,
                         )
                         if submitted is not None:
                             rec, handle = submitted
