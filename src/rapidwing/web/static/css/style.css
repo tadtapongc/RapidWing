@@ -1925,6 +1925,19 @@ pre.log-box {
   backdrop-filter: blur(2px);
 }
 #study-loading-overlay.visible { display: flex; }
+/* Run switch in Pareto & Sweeps: same look, below the sticky run toolbar (z-index 35) so the
+   run menu stays usable. It sits inside #tab-pareto, so it hides when another tab is shown. */
+#run-loading-overlay {
+  position: fixed;
+  inset: var(--header-height, 46px) 0 0 0;
+  z-index: 30;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(2px);
+}
+#run-loading-overlay.visible { display: flex; }
 .study-loading-card {
   display: flex;
   align-items: center;

@@ -28,6 +28,9 @@ const state = {
   // Bumped on every study switch. Async results carry the value they started with and are
   // dropped if it changed, so a slow reply for the old study never draws over the new one.
   studyGen: 0,
+  // Same idea for the Pareto & Sweeps run menu: bumped when a different run is chosen.
+  runGen: 0,
+  shownRunKey: null,
 };
 
 function toast(msg, kind = 'info') {
@@ -491,20 +494,65 @@ async function refreshRunsList() {
   }
 }
 
+function setRunLoading(on, label = '') {
+  const pane = document.getElementById('tab-pareto');
+  let overlay = document.getElementById('run-loading-overlay');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'run-loading-overlay';
+    overlay.setAttribute('role', 'status');
+    overlay.innerHTML = '<div class="study-loading-card"><div class="study-loading-spinner"></div><span></span></div>';
+    pane.appendChild(overlay);  // inside the tab, so it hides with it
+  }
+  overlay.querySelector('span').textContent = label ? `Loading ${label}…` : 'Loading run…';
+  overlay.classList.toggle('visible', on);
+}
+
+/** Wipe what the Pareto tab and trial inspector show for the run being left. */
+function clearRunView(kind) {
+  state.selectedTrial = null;
+  state.pareto.clearForRunSwitch(kind);
+  document.getElementById('inspector-title').textContent = 'Trial Inspector';
+  document.getElementById('inspector-detail-slot').innerHTML = '';
+  ['btn-inspect-load-designer', 'btn-inspect-add-compare', 'btn-inspect-cad-zip', 'btn-inspect-pin'].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = true;
+  });
+}
+
+/**
+ * Load the run chosen in the Pareto & Sweeps menu. Choosing a different run wipes the old one
+ * and covers the tab until the new one has loaded (a cluster run takes several seconds); the
+ * menu stays usable and the last choice wins. The Live refresh reloads the same run in place.
+ */
 async function loadSelectedRun() {
   const sel = document.getElementById('run-selector');
   const run = state.runs[Number(sel.value)];
   if (!run) return;
+  const key = `${run.source}/${run.kind}/${run.name}`;
+  const switching = key !== state.shownRunKey;
+  if (switching) {
+    state.runGen += 1;
+    state.shownRunKey = key;
+    clearRunView(run.kind);
+    setRunLoading(true, run.name);
+  }
+  const gen = state.runGen;
   state.activeRunSource = run.source || 'local';
   try {
     const q = new URLSearchParams({ name: run.name, kind: run.kind, source: run.source });
     const data = await api(`/api/runs/detail?${q.toString()}`);
+    if (gen !== state.runGen) return;  // another run was chosen while this one loaded
     state.pareto.setRunData(data);
     if (typeof studioUX !== 'undefined') {
       studioUX.updateHpcTicker({ runData: data, slurmJobs: state.lastSlurmJobs });
     }
   } catch (err) {
+    if (gen !== state.runGen) return;
+    if (switching) state.shownRunKey = null;  // nothing shown: let the next attempt load it afresh
     toast(`Failed to load run: ${err.message}`, 'err');
+  } finally {
+    if (gen === state.runGen && switching) setRunLoading(false);
   }
 }
 
@@ -701,7 +749,9 @@ function showTrialInspector(trial) {
     const src = state.activeRunSource || 'local';
     state.pareto.setTrialTelemetry(trial.trial_id, null, `Loading Trial #${trial.trial_id} Force History & Residuals (${src})...`);
     const q = new URLSearchParams({ case_dir: trial.case_dir, source: src, max_points: '220' });
+    const runGen = state.runGen;
     api(`/api/runs/trial-telemetry?${q.toString()}`).then(tel => {
+      if (runGen !== state.runGen) return;
       if (!state.selectedTrial || state.selectedTrial.trial_id !== trial.trial_id) return;
       state.pareto.setTrialTelemetry(trial.trial_id, tel, null);
       renderInspectorConvergence(tel.convergence);
@@ -725,6 +775,7 @@ function showTrialInspector(trial) {
         openTrialLogModal(trial.case_dir, mainLog, src);
       });
     }).catch(err => {
+      if (runGen !== state.runGen) return;
       state.pareto.setTrialTelemetry(trial.trial_id, null, `Trial CFD error: ${err.message}`);
       const cl = document.getElementById('insp-convergence');
       if (cl) cl.textContent = 'Convergence: unavailable';
