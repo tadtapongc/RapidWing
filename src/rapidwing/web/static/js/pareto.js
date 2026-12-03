@@ -244,6 +244,13 @@ class ParetoExplorer {
     }
   }
 
+  /** Wipe the shown run (charts, KPIs, table, trial charts) while another run loads. */
+  clearForRunSwitch(kind = 'study') {
+    this.runData = null;
+    this.setRunData({ name: null, kind, trials: [], pareto_ids: [], hv_trace: [], fidelity_correlation: {} });
+    this.setTrialTelemetry(null, null, 'Loading run…');
+  }
+
   setViewMode(mode) {
     this.viewMode = mode;
     this._syncToggleButtons();
