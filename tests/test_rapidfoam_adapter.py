@@ -472,8 +472,9 @@ def test_prune_case_dir_keeps_results_and_refuses_non_cases(tmp_path: Path) -> N
 
     (case / "case_config.json").write_text("{}", encoding="utf-8")
     removed = prune_case_dir(case)
-    assert sorted(removed) == ["constant/polyMesh", "meshDiagnostics", "processor0", "processor15"]
+    assert removed == ["constant/polyMesh"]
     for rel in ("constant/triSurface/f", "postProcessing/forces/0/f", "system/f", "0/f",
+                "meshDiagnostics/processor0_0/f", "processor0/f", "processor15/f",
                 "log.simpleFoam", "case_config.json"):
         assert (case / rel).is_file(), rel
     assert prune_case_dir(case) == []  # nothing left to remove
@@ -496,6 +497,5 @@ def test_ssh_slurm_runner_prunes_the_remote_case() -> None:
                        remote_case_dir="/work/runs/s/exp 0001")
     runner.prune(handle)
     (cmd,) = ssh.commands
-    assert cmd.startswith("cd '/work/runs/s/exp 0001' && test -f case_config.json && rm -rf -- ")
-    assert "constant/polyMesh" in cmd and "meshDiagnostics" in cmd and "processor*" in cmd
+    assert cmd == "cd '/work/runs/s/exp 0001' && test -f case_config.json && rm -rf -- constant/polyMesh"
     assert runner.prune(RunHandle(case_dir=Path("x"), job_id="2", backend="ssh_slurm")) == []

@@ -786,8 +786,8 @@ def test_finished_exploration_trials_keep_results_only(tmp_path: Path) -> None:
         assert (case / "log.simpleFoam").is_file() and (case / "constant/triSurface").is_dir()
         pruned = t.state == "COMPLETE"
         assert (case / "constant/polyMesh").exists() is not pruned, t
-        assert (case / "meshDiagnostics").exists() is not pruned
-        assert (case / "processor0").exists() is not pruned
+        assert (case / "meshDiagnostics/processor0_0/data").is_file()  # only the mesh goes
+        assert (case / "processor0/data").is_file()
     for t in verify:  # verification cases keep their mesh for post-processing
         assert (Path(t.case_dir) / "constant/polyMesh").is_dir()
 
