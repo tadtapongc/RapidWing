@@ -738,3 +738,84 @@ def test_find_same_setup_rules_and_legacy_database(tmp_path: Path) -> None:
             is None
         )
         assert store.journal_mode == "DELETE"
+
+
+def _bulky_case_builder(design, study, trial_dir, fidelity, reconstruct):
+    """Mock case with the files a real finished RapidFOAM case leaves behind."""
+    case_dir = _mock_case_builder(design, study, trial_dir, fidelity, reconstruct)
+    (case_dir / "case_config.json").write_text("{}", encoding="utf-8")
+    for rel in ("constant/polyMesh", "constant/triSurface", "meshDiagnostics/processor0_0",
+                "processor0", "postProcessing/forces/0"):
+        (case_dir / rel).mkdir(parents=True, exist_ok=True)
+        (case_dir / rel / "data").write_text("x", encoding="utf-8")
+    (case_dir / "log.simpleFoam").write_text("log", encoding="utf-8")
+    return case_dir
+
+
+def _evaluator_failing_trial_3(case_dir: Path, study: StudyConfig) -> TrialResult:
+    if case_dir.parent.name.startswith("exp_0003"):
+        return TrialResult(
+            case_dir=str(case_dir), case_name=case_dir.name, status="diverged",
+            usable=False, feasible=False, infeasible_reason="solver_diverged",
+        )
+    return _mock_aero_evaluator(case_dir, study)
+
+
+def _run_prune_study(tmp_path: Path, keep: str) -> list[TrialRecord]:
+    study = _verify_study()
+    study = replace(study, optimization=replace(study.optimization, keep_after_eval=keep))
+    with OptimizationDriver(
+        study, tmp_path / keep, MockAsyncRunner(polls_to_finish=1), sampler="scipy", seed=5,
+        poll_interval_s=0.0, case_builder_fn=_bulky_case_builder,
+        evaluator_fn=_evaluator_failing_trial_3,
+    ) as drv:
+        drv.run_exploration()
+        drv.run_verification()
+        return drv.store.list_trials(study.study_name)
+
+
+def test_finished_exploration_trials_keep_results_only(tmp_path: Path) -> None:
+    trials = _run_prune_study(tmp_path, "results")
+    explore = [t for t in trials if t.stage == "explore" and t.case_dir]
+    verify = [t for t in trials if t.stage == "verify"]
+    assert verify and any(t.state == "CFD_FAILED" for t in explore)
+    for t in explore:
+        case = Path(t.case_dir)
+        # Results and small inputs always stay.
+        assert (case / "postProcessing/forces/0/data").is_file()
+        assert (case / "log.simpleFoam").is_file() and (case / "constant/triSurface").is_dir()
+        pruned = t.state == "COMPLETE"
+        assert (case / "constant/polyMesh").exists() is not pruned, t
+        assert (case / "meshDiagnostics").exists() is not pruned
+        assert (case / "processor0").exists() is not pruned
+    for t in verify:  # verification cases keep their mesh for post-processing
+        assert (Path(t.case_dir) / "constant/polyMesh").is_dir()
+
+
+def test_keep_after_eval_all_keeps_every_mesh(tmp_path: Path) -> None:
+    trials = _run_prune_study(tmp_path, "all")
+    assert all((Path(t.case_dir) / "constant/polyMesh").is_dir() for t in trials if t.case_dir)
+
+
+def test_keep_after_eval_parsing_and_hash_independence() -> None:
+    from rapidwing.optimize.store import compute_provenance_hash, compute_setup_hash
+
+    base = StudyConfig.from_json(STUDY_PATH)
+    assert base.optimization.keep_after_eval == "results"
+    raw = json.loads(STUDY_PATH.read_text(encoding="utf-8"))
+    raw["optimization"]["keep_after_eval"] = "ALL"
+    kept = StudyConfig.from_dict(raw)
+    assert kept.optimization.keep_after_eval == "all"
+    assert StudyConfig.from_dict(kept.to_dict()).optimization.keep_after_eval == "all"
+    raw["optimization"]["keep_after_eval"] = "mesh"
+    with pytest.raises(ValueError, match="keep_after_eval"):
+        StudyConfig.from_dict(raw)
+
+    # Disk housekeeping must not make finished trials look like a different setup.
+    design = base.build_design({})
+    assert compute_setup_hash(design, base.cfd, fidelity="fast") == compute_setup_hash(
+        design, kept.cfd, fidelity="fast"
+    )
+    assert compute_provenance_hash(design, base.cfd, fidelity="fast", rapidwing_sha="a", rapidfoam_sha="b") == (
+        compute_provenance_hash(design, kept.cfd, fidelity="fast", rapidwing_sha="a", rapidfoam_sha="b")
+    )

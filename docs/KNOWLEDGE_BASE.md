@@ -99,6 +99,14 @@ own via `case_builder_fn` / `evaluator_fn`, which is how the tests mock CFD.
   proposer. In `dispatch: "async"` (the default) it keeps up to `max_concurrent` jobs running
   and asks for one candidate each time a slot frees up, passing the running designs as
   pending. Exploration uses `explore_fidelity` and `reconstruct="none"`.
+- **Disk after a trial (`optimization.keep_after_eval`):** with `"results"` (the default),
+  once a usable exploration result is in the store, `_prune_after_eval` asks the runner to
+  delete the case's `constant/polyMesh`, `meshDiagnostics/` and any `processor*/`
+  (`runner.prune_case_dir`; `SshSlurmRunner.prune` does it on the cluster). That takes a fast
+  case from about 0.75 GB to about 10 MB. Results, logs, `case_config.json` and STLs stay.
+  Failed trials and verification cases are kept whole, and `"all"` disables pruning. The
+  setting lives under `optimization`, outside the hashed `cfd` block, so it never forces
+  re-runs.
 - **Stage 2, `run_verification()`:** `select_top_k_for_verification` promotes a diverse
   top-K from the Pareto front to `verify_fidelity` with `reconstruct="latest"`, then reports
   the Spearman rank correlation between fidelities (`fidelity_rank_correlation`).

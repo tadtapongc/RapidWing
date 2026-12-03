@@ -901,6 +901,25 @@ class OptimizationDriver:
                 infeasible_reason=f"evaluator_error({exc})",
             )
 
+    def _prune_after_eval(self, rec: TrialRecord, result: TrialResult, handle: RunHandle) -> None:
+        """Free a finished exploration trial's mesh once its result is in the store.
+
+        Only usable exploration results are pruned: failed cases stay whole for diagnosis and
+        verification cases keep their mesh and fields for post-processing. A failure here is
+        logged and never stops the study.
+        """
+        if self.study.optimization.keep_after_eval != "results":
+            return
+        if rec.stage != "explore" or not result.usable:
+            return
+        try:
+            removed = self.runner.prune(handle)
+        except Exception as exc:  # disk housekeeping must not break the optimization
+            log.warning("Could not prune trial %d case %s: %s", rec.trial_id, handle.case_dir, exc)
+            return
+        if removed:
+            log.info("Trial %d: removed %s from %s", rec.trial_id, ", ".join(removed), handle.case_dir)
+
     def _recover_orphans(self, stage: str) -> dict[int, tuple[TrialRecord, RunHandle]]:
         """Re-adopt trials an interrupted earlier process left ``PENDING``/``RUNNING``.
 
@@ -966,6 +985,7 @@ class OptimizationDriver:
                 )
             updated = self.store.record_cfd_result(tid, eval_res)
             finished.append(updated)
+            self._prune_after_eval(updated, eval_res, handle)
 
         for tid in done_ids:
             active.pop(tid, None)

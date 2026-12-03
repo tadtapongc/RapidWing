@@ -579,6 +579,13 @@ class CfdConfig:
         return out
 
 
+def _parse_keep_after_eval(value: Any) -> Literal["results", "all"]:
+    text = str(value).strip().lower()
+    if text not in ("results", "all"):
+        raise ValueError(f"optimization.keep_after_eval must be 'results' or 'all', not {value!r}")
+    return text  # type: ignore[return-value]
+
+
 @dataclass(frozen=True)
 class OptimizationConfig:
     """Multi-objective optimization hyperparameters."""
@@ -593,6 +600,10 @@ class OptimizationConfig:
     lap_time_drag_weight_k: float = 2.0
     max_accept_drift_pct: float = 1.5
     max_accept_std_pct: float = 5.0
+    # What a finished exploration trial keeps on disk: "results" deletes its mesh once the
+    # result is recorded (failed trials and verification runs are always kept whole); "all"
+    # keeps everything. Housekeeping only, so it is not part of any provenance hash.
+    keep_after_eval: Literal["results", "all"] = "results"
     objectives: tuple[dict[str, str], ...] = (
         {"metric": "downforce_N", "direction": "maximize"},
         {"metric": "drag_N", "direction": "minimize"},
@@ -621,6 +632,7 @@ class OptimizationConfig:
             lap_time_drag_weight_k=float(data.get("lap_time_drag_weight_k", 2.0)),
             max_accept_drift_pct=float(data.get("max_accept_drift_pct", 1.5)),
             max_accept_std_pct=float(data.get("max_accept_std_pct", 5.0)),
+            keep_after_eval=_parse_keep_after_eval(data.get("keep_after_eval", "results")),
             objectives=tuple(
                 dict(o)
                 for o in data.get(
@@ -645,6 +657,7 @@ class OptimizationConfig:
             "lap_time_drag_weight_k": self.lap_time_drag_weight_k,
             "max_accept_drift_pct": self.max_accept_drift_pct,
             "max_accept_std_pct": self.max_accept_std_pct,
+            "keep_after_eval": self.keep_after_eval,
             "objectives": [dict(o) for o in self.objectives],
         }
 

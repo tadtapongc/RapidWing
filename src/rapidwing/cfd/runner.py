@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -38,6 +39,33 @@ class RunResult:
     message: str = ""
 
 
+# Bulk a finished case keeps that nothing reads once its result is recorded: the mesh, the
+# per-rank layer diagnostics and any leftover decomposed ranks. Results (postProcessing/, logs,
+# case_config.json, monitor_status.json) and the small inputs (system/, 0/, triSurface STLs) stay.
+PRUNABLE_CASE_PATHS = ("constant/polyMesh", "meshDiagnostics")
+PRUNABLE_CASE_GLOBS = ("processor*",)
+
+
+def prune_case_dir(case_dir: str | Path) -> list[str]:
+    """Delete the mesh and other bulk files of a finished case, keeping its results.
+
+    Only acts on a directory holding ``case_config.json`` (a RapidFOAM case), so a wrong path
+    deletes nothing. Returns the paths removed, relative to ``case_dir``.
+    """
+    base = Path(case_dir)
+    if not (base / "case_config.json").is_file():
+        return []
+    targets = [base / rel for rel in PRUNABLE_CASE_PATHS]
+    for pattern in PRUNABLE_CASE_GLOBS:
+        targets.extend(sorted(base.glob(pattern)))
+    removed: list[str] = []
+    for target in targets:
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+            removed.append(target.relative_to(base).as_posix())
+    return removed
+
+
 class CaseRunner(ABC):
     """Unified non-blocking interface for local, on-HPC SLURM, and remote SSH-SLURM execution."""
 
@@ -60,6 +88,10 @@ class CaseRunner(ABC):
         caller should then evaluate ``case_dir`` as it stands.
         """
         return None
+
+    def prune(self, handle: RunHandle) -> list[str]:
+        """Delete a finished case's mesh and other bulk files where the case ran."""
+        return prune_case_dir(handle.case_dir)
 
     def wait(self, handle: RunHandle, *, poll_interval_s: float = 15.0) -> RunResult:
         """Block until ``handle`` completes."""
@@ -435,3 +467,17 @@ class SshSlurmRunner(CaseRunner):
 
     def cancel(self, handle: RunHandle) -> None:
         self.ssh.run_command(f"scancel {shlex.quote(handle.job_id)}")
+
+    def prune(self, handle: RunHandle) -> list[str]:
+        """Delete the bulk of the remote case (the local copy holds only fetched results)."""
+        if not handle.remote_case_dir:
+            return []
+        rels = [*PRUNABLE_CASE_PATHS, *PRUNABLE_CASE_GLOBS]
+        cmd = (
+            f"cd {shlex.quote(handle.remote_case_dir)} && test -f case_config.json && "
+            f"rm -rf -- {' '.join(rels)}"
+        )
+        rc, _out, err = self.ssh.run_command(cmd)
+        if rc != 0:
+            raise RuntimeError(f"Remote prune failed ({rc}): {err.strip()}")
+        return rels
