@@ -154,3 +154,7 @@ PYTHONPATH=src:../RapidFOAM/src pytest -v
 ```
 
 See [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) for the architecture, conventions, and developer guide.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
