@@ -455,3 +455,47 @@ def test_active_slurm_jobs_parses_squeue_and_reports_when_it_cannot(monkeypatch:
         runner.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="error")
     )
     assert runner.active_slurm_jobs() is None
+
+
+def test_prune_case_dir_keeps_results_and_refuses_non_cases(tmp_path: Path) -> None:
+    from rapidwing.cfd.runner import prune_case_dir
+
+    case = tmp_path / "case"
+    for rel in ("constant/polyMesh", "constant/triSurface", "meshDiagnostics/processor0_0",
+                "processor0", "processor15", "postProcessing/forces/0", "system", "0"):
+        (case / rel).mkdir(parents=True)
+        (case / rel / "f").write_text("x", encoding="utf-8")
+    (case / "log.simpleFoam").write_text("log", encoding="utf-8")
+
+    assert prune_case_dir(case) == []  # no case_config.json: not a RapidFOAM case, untouched
+    assert (case / "constant/polyMesh").is_dir()
+
+    (case / "case_config.json").write_text("{}", encoding="utf-8")
+    removed = prune_case_dir(case)
+    assert sorted(removed) == ["constant/polyMesh", "meshDiagnostics", "processor0", "processor15"]
+    for rel in ("constant/triSurface/f", "postProcessing/forces/0/f", "system/f", "0/f",
+                "log.simpleFoam", "case_config.json"):
+        assert (case / rel).is_file(), rel
+    assert prune_case_dir(case) == []  # nothing left to remove
+
+
+def test_ssh_slurm_runner_prunes_the_remote_case() -> None:
+    from rapidwing.cfd.runner import SshSlurmRunner
+
+    class _SSH:
+        def __init__(self) -> None:
+            self.commands: list[str] = []
+
+        def run_command(self, cmd: str):
+            self.commands.append(cmd)
+            return 0, "", ""
+
+    ssh = _SSH()
+    runner = SshSlurmRunner(ssh, remote_cases_root="/work/runs/s")
+    handle = RunHandle(case_dir=Path("exp_0001"), job_id="1", backend="ssh_slurm",
+                       remote_case_dir="/work/runs/s/exp 0001")
+    runner.prune(handle)
+    (cmd,) = ssh.commands
+    assert cmd.startswith("cd '/work/runs/s/exp 0001' && test -f case_config.json && rm -rf -- ")
+    assert "constant/polyMesh" in cmd and "meshDiagnostics" in cmd and "processor*" in cmd
+    assert runner.prune(RunHandle(case_dir=Path("x"), job_id="2", backend="ssh_slurm")) == []
