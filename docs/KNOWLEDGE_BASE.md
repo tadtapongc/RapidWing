@@ -101,9 +101,10 @@ own via `case_builder_fn` / `evaluator_fn`, which is how the tests mock CFD.
   pending. Exploration uses `explore_fidelity` and `reconstruct="none"`.
 - **Disk after a trial (`optimization.keep_after_eval`):** with `"results"` (the default),
   once a usable exploration result is in the store, `_prune_after_eval` asks the runner to
-  delete the case's `constant/polyMesh`, `meshDiagnostics/` and any `processor*/`
-  (`runner.prune_case_dir`; `SshSlurmRunner.prune` does it on the cluster). That takes a fast
-  case from about 0.75 GB to about 10 MB. Results, logs, `case_config.json` and STLs stay.
+  delete the case's mesh, `constant/polyMesh` (`runner.prune_case_dir`;
+  `SshSlurmRunner.prune` does it on the cluster). That takes a fast case from about 0.75 GB
+  to about 60 MB. Everything else stays: results, logs, `case_config.json`, STLs and
+  `meshDiagnostics/`.
   Failed trials and verification cases are kept whole, and `"all"` disables pruning. The
   setting lives under `optimization`, outside the hashed `cfd` block, so it never forces
   re-runs.
