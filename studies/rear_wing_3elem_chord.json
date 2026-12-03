@@ -1,0 +1,177 @@
+{
+  "study_name": "rw26_3elem_chord",
+  "wing_type": "rear",
+  "half_span": 0.48,
+  "anchor_mode": "auto_pack",
+  "endplate": {
+    "mode": "fixed_box",
+    "thickness_m": 0.006,
+    "junction_mode": "embed",
+    "embed_m": 0.002,
+    "le_radius_m": 0.003
+  },
+  "rules_box": {
+    "min": [
+      0.0,
+      0.5,
+      -0.5
+    ],
+    "max": [
+      0.5,
+      1.2,
+      0.25
+    ]
+  },
+  "keepout_boxes": [],
+  "constraints": {
+    "min_slot_gap_m": 0.008,
+    "min_element_clearance_m": 0.006,
+    "min_te_thickness_mm": 1.5,
+    "min_le_radius_mm": 0.0,
+    "min_spar_thickness_mm": 10.0,
+    "gurney_min_height_mm": 3.0,
+    "gurney_thickness_mm": 1.5,
+    "min_monotone_aoa_deg": 5.0
+  },
+  "elements": [
+    {
+      "name": "mainplane",
+      "airfoil": "s1223",
+      "chord": 0.34,
+      "te_thickness_mm": 1.8,
+      "min_spar_thickness_mm": 24.0
+    },
+    {
+      "name": "flap1",
+      "airfoil": "e423",
+      "chord": 0.2,
+      "te_thickness_mm": 1.5,
+      "min_spar_thickness_mm": 14.0
+    },
+    {
+      "name": "flap2",
+      "airfoil": "e423",
+      "chord": 0.14,
+      "te_thickness_mm": 1.5,
+      "min_spar_thickness_mm": 10.0
+    }
+  ],
+  "design_space": {
+    "mainplane.chord": [
+      0.28,
+      0.42
+    ],
+    "flap1.chord": [
+      0.14,
+      0.26
+    ],
+    "flap2.chord": [
+      0.1,
+      0.18
+    ],
+    "mainplane.aoa_deg": [
+      0.0,
+      14.0
+    ],
+    "flap1.aoa_deg": [
+      14.0,
+      40.0
+    ],
+    "flap1.slot_gap": [
+      0.008,
+      0.03
+    ],
+    "flap1.slot_overlap": [
+      -0.005,
+      0.03
+    ],
+    "flap2.aoa_deg": [
+      36.0,
+      62.0
+    ],
+    "flap2.slot_gap": [
+      0.008,
+      0.025
+    ],
+    "flap2.slot_overlap": [
+      -0.005,
+      0.025
+    ],
+    "gurney.height_mm": [
+      0.0,
+      12.0
+    ]
+  },
+  "cfd": {
+    "explore_fidelity": "fast",
+    "verify_fidelity": "standard",
+    "verify_top_k": 5,
+    "velocity": 16.67,
+    "ground_mode": "slip",
+    "turbulence_intensity": 0.005,
+    "force_refs": {
+      "Aref": 1.0,
+      "lRef": 1.0,
+      "CofR": [
+        0.0,
+        0.85,
+        -0.15
+      ]
+    },
+    "domain_box": {
+      "min": [
+        0.0,
+        -1.5,
+        -4.5
+      ],
+      "max": [
+        2.0,
+        2.5,
+        2.0
+      ]
+    },
+    "base_cell_size": 0.045,
+    "mesh_params": {
+      "auto_gap": true,
+      "max_surface_level": 6
+    },
+    "snap": {
+      "multiRegionFeatureSnap": true
+    },
+    "n_procs": 16,
+    "slurm": {
+      "exclude": "cpu-dx360m4-[01-02]",
+      "openfoam_module": [
+        "GCC/11.3.0",
+        "OpenMPI/4.1.4-GCC-11.3.0"
+      ],
+      "openfoam_source": "$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc"
+    }
+  },
+  "optimization": {
+    "sampler": "qlognehvi",
+    "dispatch": "async",
+    "max_concurrent": 8,
+    "warmup_sobol_trials": 24,
+    "n_trials": 72,
+    "min_downforce_N": 56.0,
+    "ref_point": {
+      "downforce_N": 42.0,
+      "drag_N": 125.0
+    },
+    "lap_time_drag_weight_k": 2.0,
+    "max_accept_drift_pct": 1.5,
+    "max_accept_std_pct": 5.0,
+    "keep_after_eval": "results",
+    "objectives": [
+      {
+        "metric": "downforce_N",
+        "direction": "maximize"
+      },
+      {
+        "metric": "drag_N",
+        "direction": "minimize"
+      }
+    ]
+  }
+}
