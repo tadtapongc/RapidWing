@@ -4,6 +4,31 @@
 
 Parametric **Formula Student (FSAE / FSG) multi-element Front & Rear Wing** CAD generator and multi-objective CFD optimization framework, cleanly coupled to [RapidFOAM](https://github.com/tadtapongc/RapidFOAM) (OpenFOAM v2606).
 
+![RapidWing Web Studio — 3D Multi-Element Front Wing Designer](docs/screenshots/studio_front_wing_3d.png)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img alt="2D Airfoil Cross-Section and FSAE Rules Gate" src="docs/screenshots/studio_wing_2d.png" />
+      <br /><sub><b>2D Airfoil &amp; Rules Gate</b> (exact slot gap/overlap &amp; FSAE rules box in &lt;30 ms)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img alt="3D Rear Wing Designer" src="docs/screenshots/studio_wing_3d.png" />
+      <br /><sub><b>3D Rear Wing Builder</b> (3-element B-spline lofting, endplates &amp; Gurney flap)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img alt="CFD Setup — Wind Tunnel and RapidFOAM Mesh Plan" src="docs/screenshots/studio_cfd_setup.png" />
+      <br /><sub><b>CFD Setup &amp; Mesh Plan</b> (live RapidFOAM wind tunnel, wake boxes &amp; y+ preview)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img alt="Optimization and Sweep Launcher" src="docs/screenshots/studio_launcher.png" />
+      <br /><sub><b>Optimization Launcher</b> (design bounds, Sobol pre-check, BoTorch/Optuna &amp; SLURM)</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Key Features
