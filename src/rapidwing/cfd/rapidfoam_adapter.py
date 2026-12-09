@@ -292,7 +292,6 @@ def build_rapidfoam_config(
         "flow": {
             "velocity": float(cfd_cfg.velocity),
             "direction": "-z",
-            "ground": has_ground,
             "ground_mode": rf_ground_mode,
         },
         "outputs": {
@@ -495,7 +494,7 @@ def preview_rapidfoam_plan(
         },
         "domain_box": cfg["domain_box"],
         "ground_mode": cfg["flow"]["ground_mode"],
-        "ground_enabled": bool(cfg["flow"]["ground"]),
+        "ground_enabled": cfg["flow"].get("ground_mode", "moving") != "slip",
         "symmetry_plane": float(cfg.get("symmetry_plane", 0.0)),
         "force_refs": cfg.get("force_refs", {}),
         "mesh_params": {
