@@ -1139,7 +1139,7 @@ async function refreshClusterViews() {
   await syncClusterStatus();
   refreshRunsList();
   refreshSlurmQueue();
-  if (clusterTabActive()) refreshResources(true);
+  if (clusterTabActive()) refreshResources(true).then(refreshNodeSpeeds);
   refreshArchiveDashboard();
 }
 

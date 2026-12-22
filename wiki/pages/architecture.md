@@ -11,10 +11,11 @@ schema  ←  geometry  ←  cad  ←  cfd  ←  optimize  ←  cli / web
 - `schema.py` depends only on NumPy/SciPy. Everything else imports from it.
 - `geometry/` and `cad/` are pure NumPy/SciPy. They must never import RapidFOAM, torch,
   or OCCT, because they have to run on old cluster login nodes.
-- **All RapidFOAM imports live in `cfd/`**, mainly `cfd/rapidfoam_adapter.py`. `evaluator.py`
-  also uses `rapidfoam.core.caseconfig` and `rapidfoam.postproc.forces`. The CLI's
-  `--runner ssh` and the web cluster router use `rapidfoam.web.ssh_client.ClusterSSHClient`.
-  RapidFOAM is imported lazily inside functions.
+- **RapidFOAM is imported in `cfd/`**, mainly `cfd/rapidfoam_adapter.py`; `evaluator.py` and
+  `cluster_resources.py` use its post-processing and SLURM parsers. The tolerated exceptions are listed
+  in `KNOWN_DEBT` (`tests/test_architecture.py`): `cli.py` and `web/state.py` (`ClusterSSHClient`),
+  `optimize/store.py` (RapidFOAM's commit) and `web/routers/runs.py` (log readers). Don't add more.
+  The imports are lazy, inside functions.
 - Optional heavy deps are lazy and feature-detected: `botorch`/`torch`
   (`driver.botorch_available()`), `optuna`, `build123d` (`step_exporter.build123d_available()`),
   `gmsh` (`screen_2d.gmsh_available()`).
@@ -58,6 +59,7 @@ What happens around a trial (stages, resuming, runners) is on
 | `cad/stl_builder.py` | `export_wing_stls` writes per-part closed STLs (CFD uses these). `export_combined_stl` writes a single planar-trimmed multi-region STL (only with `generate --combined`). `check_mesh_watertight` → `MeshQualityReport`, where `watertight` is the topology check and `cfd_ready` also requires `min_triangle_quality ≥ MIN_TRIANGLE_QUALITY`. End caps use `triangulate_cap`: a zipper strip between the two airfoil surfaces, falling back to ear clipping only if that is invalid. |
 | `cad/step_exporter.py` | `export_wing_step` (needs `build123d`; writes millimetres) and `compute_stl_step_hausdorff_mm`. |
 | `cfd/launch.py` | Cluster side of the Studio's single cases and grid studies: build from `launch.json`, submit, print the jobs as JSON. |
+| `cfd/cluster_resources.py` | What one case asks SLURM for, the queue and free capacity (through RapidFOAM's parsers), and `node_speeds` from the solver logs in a runs folder. |
 | `cfd/rapidfoam_adapter.py` | `build_rapidfoam_config` builds a RapidFOAM config dict from (design, `CfdConfig`, fidelity). `generate_case`, `evaluate_rapidfoam_case`, `preview_rapidfoam_plan`, `generate_grid_study_cases`. |
 | `cfd/evaluator.py` | `evaluate_trial` → `TrialResult`. `compute_series_stats` gives `(mean, std_pct, drift_pct, sem)` with a lag-1 autocorrelation effective sample size. |
 | `cfd/runner.py` | `CaseRunner` ABC: `submit` → `RunHandle`, `poll` → `RunResult` or `None` while running, `cancel`, `wait`, and `reattach(case_dir, job_id)` → `RunHandle`, or `None` if jobs can't be tracked across processes. |
@@ -67,3 +69,4 @@ What happens around a trial (stages, resuming, runners) is on
 | `optimize/container.py` | `ContainerEnv(image)`: `resolve(value)` (argument, else `$RAPIDWING_CONTAINER`, else `None`), `command`/`run` (raises `ContainerError`), `has_modules`. `export_step_in_container`. Host side only. |
 | `optimize/container_worker.py` | Runs inside the image: `check`, `propose`, `export-step`. Never starts a container itself. |
 | `optimize/report.py` | `generate_study_report` → `<run>/report/` containing `report.md`, `pareto.csv`, `all_trials.csv`, `pareto_iso_laptime.svg`, `summary.json` and `winners/`. |
+| `web/remote_code.py` | `ensure_remote_code(ssh, workspace)` syncs this computer's code to the cluster, once per version. See [Studio](studio.md#code-on-the-cluster). |

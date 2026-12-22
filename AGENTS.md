@@ -24,7 +24,7 @@ remote state before acting on it.
 ```powershell
 .venv\Scripts\python.exe -m pytest                                   # full suite (no CFD needed)
 .venv\Scripts\python.exe -m pytest tests/test_section.py -k slot_gap # one test
-.venv\Scripts\python.exe -m ruff check src tests                     # CI lint gate
+.venv\Scripts\python.exe -m ruff check src tests container           # CI lint gate
 .venv\Scripts\python.exe -m tests.golden.regenerate                  # ONLY after an intended config change
 .venv\Scripts\python.exe -m rapidwing.cli validate studies/rear_wing_3elem.json --set flap2.aoa_deg=58
 .venv\Scripts\python.exe -m rapidwing.cli generate studies/rear_wing_3elem.json --out runs/tmp --build-case --fidelity fast

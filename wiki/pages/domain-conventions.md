@@ -93,6 +93,8 @@ _Updated: 2026-12-22 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
     RapidWing and RapidFOAM (`detect_repo_shas`).
   - A new commit in either repo changes the hash. For exploration that means a resumed study
     will re-run designs it has already evaluated.
+  - Uncommitted edits do **not** change it: two trials can share a hash and differ in code. Commit
+    before a real study.
   - Verify and multipoint trials also store a `setup_hash` (`compute_setup_hash`: design,
     CFD config and fidelity, no SHAs). `OptimizationDriver._find_existing` falls back to
     `StudyStore.find_same_setup` for those stages, so restarting after a commit reuses their

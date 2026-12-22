@@ -14,8 +14,8 @@ from rapidwing.cfd import cluster_resources
 from rapidwing.optimize.store import detect_repo_shas
 from rapidwing.web.remote_code import ensure_remote_code
 from rapidwing.web.routers.designer import DesignPreviewRequest, _build_design_from_request
+from rapidwing.web.routers.runs import _remote_python
 from rapidwing.web.state import (
-    RUNS_DIR,
     discover_local_ssh_keys,
     normalize_member_name,
     normalize_remote_path,
@@ -340,8 +340,28 @@ def get_cluster_resources(req: DesignPreviewRequest) -> dict[str, Any]:
     rc, out, err = ssh.run_command(command, timeout=20.0)
     if rc != 0 and not out.strip():
         raise HTTPException(status_code=502, detail=(err or "SLURM query failed").strip()[:300])
-    overview = cluster_resources.parse_overview(out, request, RUNS_DIR)
+    overview = cluster_resources.parse_overview(out, request)
     return {"connected": True, "study_name": study.study_name, **overview}
+
+
+@router.get("/node-speeds")
+def get_node_speeds() -> dict[str, Any]:
+    """Measured solver speed per node in the member's cluster runs. Reads every solver log there."""
+    if not studio_state.ssh_connected:
+        return {"connected": False, "speeds": {}}
+    ssh = studio_state.get_ssh_client()
+    rc, out, err = ssh.run_command(
+        f"{_remote_python(ssh)}"
+        "import json\n"
+        "from pathlib import Path\n"
+        "from rapidwing.cfd.cluster_resources import node_speeds\n"
+        f"print(json.dumps(node_speeds(Path({studio_state.remote_workspace + '/runs'!r}))))\n"
+        "PY\n",
+        timeout=60.0,
+    )
+    if rc != 0:
+        raise HTTPException(status_code=502, detail=f"Could not read node speeds: {err.strip()[-300:]}")
+    return {"connected": True, "speeds": json.loads(out.strip().splitlines()[-1])}
 
 
 @router.post("/cancel-job")

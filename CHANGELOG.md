@@ -15,7 +15,7 @@ releases yet; users install from git. Earlier changes are in the git history.
   works in both), password or private key, one-click passwordless login, status badges, and a list to
   choose or create your member folder. RapidFOAM's private key is offered for the same login. It reconnects when the Studio opens, unless you untick that.
 - Studio: "Cluster & jobs" tab, as in RapidFOAM: the queue with owners, cores, memory and wait reasons,
-  how much of the QoS limit is in use, free capacity per node, and whether a case of the open study
+  how much of the QoS limit is in use, free capacity and measured solver speed per node, and whether a case of the open study
   fits now. The queue moved here from the Pareto tab.
 - Studio: "Can I trust this result?" panel for each trial: run outcome, drift and spread, mesh
   limits, y+ and the optimizer's own gate, with one verdict.

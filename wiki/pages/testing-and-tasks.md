@@ -19,7 +19,7 @@ _Updated: 2026-12-22 · Sources: `tests/`, `.github/workflows/`, `pyproject.toml
 - `test_web_studio.py` calls the router functions directly (no HTTP client) and is skipped
   when FastAPI isn't installed (`.[web]`).
 - **CI** (`.github/workflows/ci.yml`) runs on every push and PR to `main`:
-  - `ruff check src tests` (rules E/W/F/I/B, line length 120, as in RapidFOAM; B905 is off).
+  - `ruff check src tests container` (rules E/W/F/I/B, line length 120, as in RapidFOAM; B905 is off).
   - pytest on Linux with core only (Python 3.10, the cluster's version) to prove the optional
     extras really are optional, and with `.[hpc,web]` on Linux 3.10/3.14 and Windows 3.14 so the
     Optuna and Studio tests run. BoTorch, build123d and gmsh tests still skip in CI.

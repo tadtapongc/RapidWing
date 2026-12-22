@@ -21,3 +21,8 @@ three differences and the auto-connect rule.
 
 Added the Cluster & jobs tab and a "Code on the cluster" section to the Studio page: every cluster
 run is generated there, with code synced from this computer per version.
+
+## [2026-12-22] lint | Fix stale cluster notes and import exceptions
+
+Corrected the shared-folder, `.venv`, node speed and CI lint notes, and the list of RapidFOAM import
+exceptions. Added the uncommitted-edits warning, the missing modules, scripts and folders.

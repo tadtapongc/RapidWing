@@ -1,6 +1,6 @@
 # RapidWing Studio
 
-_Updated: 2026-12-22 · Sources: `src/rapidwing/web/`, `tests/test_web_studio.py`_
+_Updated: 2026-12-22 · Sources: `src/rapidwing/web/`, `src/rapidwing/cfd/launch.py`, `src/rapidwing/cfd/cluster_resources.py`, `tests/test_web_studio.py`_
 
 ## Server
 
@@ -10,7 +10,8 @@ _Updated: 2026-12-22 · Sources: `src/rapidwing/web/`, `tests/test_web_studio.py
 - Routers and their prefixes:
   - `designer` (`/api`): studies CRUD, airfoil upload, design preview, STL bundle/zip, build case, sync study to HPC
   - `cfd` (`/api/cfd`): plan preview, run a single case, grid study
-  - `cluster` (`/api/cluster`): SSH connect/disconnect, queue, cancel, tail log, remote runs
+  - `cluster` (`/api/cluster`): SSH connect/disconnect, auto-connect, key setup, saved profile, switch
+    member, code sync, queue, resources, node speeds, cancel, tail log, remote runs
     - "Remember password" saves the SSH password in `.rapidwing_cluster.json` (gitignored),
       DPAPI-encrypted for the Windows user (`web/credentials.py`; plain text with owner-only
       permissions elsewhere). A blank password field reuses it, falling back to RapidFOAM's
@@ -42,8 +43,8 @@ and `studies/`.
 
 - **Only the Python environment is shared.** `remote_rapidwing_root` is a folder with a `.venv`, used
   for `cd`/`activate`. Data and code go to `remote_workspace`.
-- **No member** means `remote_workspace` is that environment folder itself, where runs went before members
-  existed. Nothing was moved: switch to a blank member to see those runs.
+- **No member** means `remote_workspace` is that environment folder itself, so its runs go to a `runs/`
+  folder there that everybody shares.
 - **Jobs:** the queue lists the whole account. `job_owner` reads each job's working directory, and
   the Studio only cancels jobs of the selected member.
 - This separates work, it is not access control: anyone on the account can switch to any member.
@@ -53,8 +54,8 @@ and `studies/`.
 - With no key or password of its own, RapidWing offers the private key RapidFOAM saved for the same
   host and username.
 - **Differences from RapidFOAM's dialog**, all because RapidWing's code and data are in separate
-  folders: a Python environment folder field instead of the workspace override, a "Python ready" badge, and
-  a "Shared folder" entry in the member list.
+  folders: a Python environment folder field instead of the workspace override, a
+  "Python ready" badge, and a "Shared folder" entry in the member list.
 - **Profile file** (`*.rapidfoam-cluster.json`): RapidFOAM's format plus `remote_rapidwing_root`,
   which RapidFOAM ignores. It never holds a password. Importing one for another host or username
   drops the saved password, so it can't be sent to a different server. Its `slurm` block is merged
@@ -70,11 +71,15 @@ Everything that runs on the cluster is also generated there, by the same code as
   when the Cluster tab opens (`POST /api/cluster/sync-code`) and before every launch or remote read,
   and costs nothing when nothing changed. This computer is always the source; edits on the cluster
   are ignored. `.code/current` links to the latest version for use in a terminal.
-- The copy goes first on `PYTHONPATH`, ahead of anything installed in the `.venv`. The Apptainer
-  image mounts the same copy.
+- The copy goes first on `PYTHONPATH`, and the Apptainer image mounts the same copy. The `.venv` must
+  hold libraries only: don't install `rapidwing` or `rapidfoam` there, so a missing copy fails loudly
+  instead of running old code.
+- **Commit before a real study.** Uncommitted edits reach the cluster as a new version, but a trial's
+  provenance records only the commits, so such trials look the same as unedited ones
+  ([provenance](domain-conventions.md#feasibility-and-provenance)).
 - **Not `git pull`:** that would need a commit and push for every edit, and changing files under a
   running optimizer breaks it. A version folder is written once (unpacked beside it, then renamed)
-  and never changed or deleted. Uncommitted edits give a new version too.
+  and never changed or deleted.
 - **Launches:** single cases and grid studies run `python -m rapidwing.cfd.launch` with a
   `launch.json`, which refuses to submit if the wing's hash differs from the Studio's. Sweeps and
   optimizations run the CLI detached (`_launch_detached` in `routers/runs.py`), so the Studio may
@@ -92,7 +97,11 @@ Google Fonts, and the CSS falls back to system fonts offline.
 - **Cluster & jobs** (`js/cluster_tab.js`, `cfd/cluster_resources.py`) follows RapidFOAM's tab and
   reuses its `web/services/slurm.py` parsers. While the tab is open, the queue refreshes every 5 s
   and the node table every 30 s. "Fits" compares one case of the open study with free cores and
-  memory; it does not predict queue priority. Node speed needs three finished runs.
+  memory; it does not predict queue priority. Node speed is read from the solver logs of the
+  member's runs on the cluster when the tab opens, and needs three runs on a node.
+- **Other scripts:** `designer2d.js` draws the 2D section, `viewer3d.js` the 3D view, `wing_builder.js`
+  is the visual editor of the study, and `studio_ux.js` has the resizers, the Ctrl+K palette, the
+  activity pill and the printable report.
 - **Dark only.** The owner had the light theme removed on 2026-12-22. The exported design report
   stays white because it is made to be printed.
 - **Design system**, same as RapidFOAM Studio (`css/style.css`): graphite surfaces and primary

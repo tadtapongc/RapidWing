@@ -30,19 +30,18 @@ def overview_command(user: str, request: dict[str, Any]) -> str:
     return slurm.overview_command(user, request["qos"], request["partition"])
 
 
-def parse_overview(text: str, request: dict[str, Any], runs_dir: Path) -> dict[str, Any]:
-    """Jobs, QoS usage and nodes, each node with its measured speed in this computer's runs."""
+def parse_overview(text: str, request: dict[str, Any]) -> dict[str, Any]:
+    """Jobs, QoS usage and nodes, each node with whether ``request`` fits."""
     from rapidfoam.web.services import slurm
 
-    overview = slurm.parse_overview(text, request)
-    speeds = node_speeds(runs_dir)
-    for node in overview["nodes"]:
-        node["speed"] = speeds.get(node["name"])
-    return overview
+    return slurm.parse_overview(text, request)
 
 
 def node_speeds(runs_dir: Path) -> dict[str, dict[str, Any]]:
-    """Solver cost per node over all local runs, and how much slower each node is than the fastest."""
+    """Solver cost per node over the runs in ``runs_dir``, and how much slower each is than the fastest.
+
+    Runs on the cluster, where the solver logs are.
+    """
     from rapidfoam.web.services import slurm
 
     samples: dict[str, list[tuple[float, int]]] = defaultdict(list)

@@ -3,7 +3,7 @@
 const RESOURCES_REFRESH_MS = 30000; // one slower SSH command, so less often than the queue
 const QUEUE_REFRESH_MS = 5000;
 
-const clusterTab = { jobs: [], resources: null, resourcesAt: 0, queueBusy: false, resourcesBusy: false };
+const clusterTab = { jobs: [], speeds: {}, resources: null, resourcesAt: 0, queueBusy: false, resourcesBusy: false };
 
 const clusterTabActive = () => document.getElementById('tab-cluster').classList.contains('active');
 const formatGB = mb => (mb == null || !Number.isFinite(mb) ? '? GB' : `${Math.round(mb / 1024)} GB`);
@@ -159,6 +159,15 @@ async function refreshResources(force = false) {
   }
 }
 
+/** Reads every solver log on the cluster, so only when the tab opens. */
+async function refreshNodeSpeeds() {
+  if (!state.sshConnected) return;
+  try {
+    clusterTab.speeds = (await api('/api/cluster/node-speeds')).speeds;
+    renderResources();
+  } catch (_) {} // the column stays empty; nothing else depends on it
+}
+
 function renderResources() {
   const usageEl = document.getElementById('qos-usage');
   const fitEl = document.getElementById('node-fit');
@@ -225,11 +234,12 @@ function renderResources() {
     if (n.fits) fit = '<span class="tag-running">fits</span>';
     else if (pinned.length && !n.pinned) fit = '<span class="text-muted">not pinned</span>';
     let speed = '<span class="text-muted">—</span>';
-    if (n.speed) {
-      speed = (n.speed.relative <= 1.05 ? 'fastest' : `${n.speed.relative.toFixed(1)}× slower per iteration`)
-        + ` <span class="text-muted">(${esc(n.speed.runs)} runs)</span>`;
+    const measured = clusterTab.speeds[n.name];
+    if (measured) {
+      speed = (measured.relative <= 1.05 ? 'fastest' : `${measured.relative.toFixed(1)}× slower per iteration`)
+        + ` <span class="text-muted">(${esc(measured.runs)} runs)</span>`;
     }
-    const speedTitle = n.speed ? `${n.speed.core_us} core-µs per cell per iteration` : 'Fewer than 3 runs on this computer used this node';
+    const speedTitle = measured ? `${measured.core_us} core-µs per cell per iteration` : 'Fewer than 3 of your cluster runs used this node';
     return `<tr>
       <td class="monospace">${esc(n.name)}</td>
       <td>${cell(esc(n.cpus_free), esc(n.cpus_total), coresShort)}</td>
@@ -244,7 +254,7 @@ function onClusterTabActivated() {
   renderClusterSummary();
   syncClusterCode();
   refreshSlurmQueue();
-  refreshResources(true);
+  refreshResources(true).then(refreshNodeSpeeds);
 }
 
 function bindClusterTab() {

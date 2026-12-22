@@ -951,11 +951,13 @@ def test_cluster_python_runs_this_computers_code(tmp_path, monkeypatch) -> None:
     # The copy works on its own: right modules, airfoils and commits, with neither git nor web packages.
     with tarfile.open(fileobj=io.BytesIO(next(iter(ssh.files.values())))) as tar:
         tar.extractall(tmp_path, filter="data")
-    assert not list(tmp_path.rglob("web"))
+    assert not (tmp_path / "RapidWing/src/rapidwing/web").exists()
+    assert not (tmp_path / "RapidFOAM/src/rapidfoam/web/app.py").exists()
     script = (
         "import json, rapidwing, rapidfoam\n"
         "import rapidwing.cli, rapidwing.optimize.container_worker, rapidfoam.postproc.residuals\n"
         "from rapidwing.geometry.airfoil import list_airfoils\n"
+        "from pathlib import Path; from rapidwing.cfd.cluster_resources import node_speeds; node_speeds(Path('.'))\n"
         "from rapidwing.optimize.store import detect_repo_shas\n"
         "print(json.dumps([rapidwing.__file__, rapidfoam.__file__, detect_repo_shas(), len(list_airfoils())]))\n"
     )
@@ -1042,7 +1044,6 @@ def test_cluster_resources_for_the_open_study(tmp_path, monkeypatch) -> None:
     from rapidwing.web.routers import cluster
 
     st, ssh, _ = _connect_member(tmp_path, monkeypatch)
-    monkeypatch.setattr(cluster, "RUNS_DIR", tmp_path)
     monkeypatch.setattr(ssh, "username", "team", raising=False)
     monkeypatch.setattr(ssh, "run_command", lambda cmd, timeout=None: (0, _OVERVIEW, ""))
     study = json.loads(Path("studies/rear_wing_3elem.json").read_text(encoding="utf-8"))
@@ -1080,6 +1081,23 @@ def test_node_speeds_cover_every_run_layout(tmp_path) -> None:
     speeds = node_speeds(tmp_path)
     assert {k: (v["runs"], v["relative"]) for k, v in speeds.items()} == {"fast": (3, 1.0), "slow": (3, 2.0)}
     assert node_speeds(tmp_path / "missing") == {}
+
+
+def test_node_speeds_come_from_the_members_cluster_runs(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    run = ssh.run_command
+
+    def _answer(cmd, timeout=None):
+        reply = run(cmd, timeout)
+        return (0, '{"big": {"runs": 3}}\n', "") if "node_speeds" in cmd else reply
+
+    monkeypatch.setattr(ssh, "run_command", _answer)
+    assert cluster.get_node_speeds() == {"connected": True, "speeds": {"big": {"runs": 3}}}
+    assert "Path('/team/ana/RapidWing/runs')" in ssh.commands[-1]
+    monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: False))
+    assert cluster.get_node_speeds() == {"connected": False, "speeds": {}}
 
 
 def test_auto_connect_only_when_ticked(tmp_path, monkeypatch) -> None:

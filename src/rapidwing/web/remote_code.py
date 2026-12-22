@@ -30,12 +30,16 @@ _PACKAGE = Path(__file__).resolve().parents[1]
 _synced: dict[str, str] = {}
 
 
+# The web front ends never run on the cluster, except RapidFOAM's SLURM helpers for node speeds.
+_WEB_KEPT = {"rapidfoam/web/__init__.py", "rapidfoam/web/services/__init__.py", "rapidfoam/web/services/slurm.py"}
+
+
 def _package_files(package: Path, prefix: str) -> dict[str, bytes]:
-    """A package's modules by archive path. The web front ends never run on the cluster."""
+    """A package's modules by archive path."""
     out = {}
     for path in package.rglob("*.py"):
         rel = path.relative_to(package)
-        if rel.parts[0] != "web":
+        if rel.parts[0] != "web" or f"{package.name}/{rel.as_posix()}" in _WEB_KEPT:
             out[f"{prefix}/{rel.as_posix()}"] = path.read_bytes().replace(b"\r\n", b"\n")
     return out
 

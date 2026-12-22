@@ -64,8 +64,8 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 ## Execution modes
 
 - **Mode A (workstation → cluster):** `rapidwing optimize --runner ssh ...`, CLI only (the
-  Studio generates cluster runs on the cluster). `SshSlurmRunner` uploads each case directory, runs `sbatch` remotely, polls
-  `squeue`/`sacct`, then downloads only `postProcessing/` and the key logs
+  Studio generates cluster runs on the cluster). `SshSlurmRunner` uploads each case directory, runs
+  `sbatch` remotely, polls `squeue`/`sacct`, then downloads only `postProcessing/` and the key logs
   (`monitor_status.json`, `case_config.json`, `log.*`). A trial goes to
   `<remote root>/<trial>/case`; the CLI adds the `--out` folder name to `--ssh-remote-root`, so
   studies sharing a root don't collide.
@@ -94,7 +94,8 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   JSON files in a temp dir (`StudyConfig.to_dict`, `TrialRecord` as a dict). Orchestration stays
   native because `sbatch` is not in the image and `study.db` has one writer. The image holds
   libraries only; RapidWing/RapidFOAM are mounted from the host (from the Studio: the copy it
-  uploads, see [studio](studio.md)), so code changes need no rebuild. `--cleanenv` keeps the host module environment (`LD_LIBRARY_PATH`) out.
+  uploads, see [studio](studio.md)), so code changes need no rebuild.
+  `--cleanenv` keeps the host module environment (`LD_LIBRARY_PATH`) out.
   `ContainerProposer` raises on any failure, and the worker refuses when BoTorch can't import
   in the image, rather than letting a silent fallback be recorded as `qlognehvi@container`.
   Use an unpacked sandbox (`apptainer build --sandbox`), not a `.sif`: the cluster has no

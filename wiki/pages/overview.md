@@ -27,6 +27,8 @@ RapidWing/
 ├── studies/             # example study configs: rear_wing_3elem.json, front_wing_ground.json
 ├── runs/                # gitignored workspaces (trial dirs, study.db, reports)
 ├── tests/               # pytest suite (no CFD needed; RapidFOAM must be importable)
+├── container/           # Apptainer image for BoTorch and STEP export on the cluster
+├── wiki/                # this wiki
 ├── run_app.bat/.sh      # one-click Studio launchers
 └── src/rapidwing/
     ├── schema.py        # all config/geometry dataclasses + StudyConfig.build_design()
