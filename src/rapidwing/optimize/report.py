@@ -5,11 +5,13 @@ from __future__ import annotations
 import csv
 import json
 import logging
+from html import escape
 from pathlib import Path
 from typing import Any, Sequence
 
 from rapidwing.cad.step_exporter import build123d_available, export_wing_step
 from rapidwing.cad.stl_builder import export_wing_stls
+from rapidwing.geometry.multipoint import summarize_multipoint
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.container import ContainerEnv, export_step_in_container
 from rapidwing.optimize.objectives import (
@@ -83,7 +85,7 @@ def _render_pareto_svg(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
         f'<text x="{w/2:.1f}" y="28" text-anchor="middle" font-family="sans-serif" '
-        f'font-size="16" font-weight="bold" fill="#111827">{title}</text>',
+        f'font-size="16" font-weight="bold" fill="#111827">{escape(title)}</text>',
         f'<text x="{w/2:.1f}" y="46" text-anchor="middle" font-family="sans-serif" '
         f'font-size="11" fill="#4b5563">Iso-lap-time contours: J = Downforce - {drag_weight_k:g} * Drag</text>',
         f'<rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" fill="#f9fafb" stroke="#d1d5db"/>',
@@ -202,6 +204,69 @@ def _render_pareto_svg(
 
     elems.append("</svg>\n")
     return "\n".join(elems)
+
+
+def multipoint_rows(trials: Sequence[TrialRecord]) -> list[dict[str, Any]]:
+    """Pair finished off-design trials with their nominal and compute the change between them.
+
+    An off-design trial keeps its nominal's ``params``. The nominal is the verified trial of the
+    same design, else the exploration one, and must have the same fidelity: across meshes the
+    difference would mix numerical bias with aerodynamics.
+    """
+    nominals: dict[tuple[str, str], TrialRecord] = {}
+    off_design: dict[tuple[str, str, str], TrialRecord] = {}
+
+    def _key(t: TrialRecord) -> tuple[str, str]:
+        return json.dumps(t.params, sort_keys=True), t.fidelity
+
+    for stage in ("explore", "verify"):
+        nominals.update({_key(t): t for t in trials if t.stage == stage and t.state == "COMPLETE" and t.feasible})
+    for t in trials:  # a later run of the same check replaces the earlier one
+        if t.stage.startswith("multipoint_") and t.state not in ("PENDING", "RUNNING"):
+            off_design[(t.stage, *_key(t))] = t
+
+    rows: list[dict[str, Any]] = []
+    for (stage, *key), off in off_design.items():
+        nom = nominals.get(tuple(key))  # type: ignore[arg-type]
+        if nom is None:
+            continue
+        mode = stage.removeprefix("multipoint_")
+        rows.append(
+            {
+                "nominal_trial_id": nom.trial_id,
+                "off_design_trial_id": off.trial_id,
+                "off_design_state": off.state,
+                "infeasible_reason": off.infeasible_reason,
+                "fidelity": off.fidelity,
+                **summarize_multipoint(nom, off, mode=mode).to_dict(),  # type: ignore[arg-type]
+            }
+        )
+    return rows
+
+
+def _multipoint_markdown(rows: list[dict[str, Any]]) -> list[str]:
+    def _num(value: float | None, spec: str) -> str:
+        return format(value, spec) if value is not None else "—"
+
+    lines = [
+        "",
+        "## Off-Design Check (DRS open / braking dive)",
+        "",
+        "| Nominal | Off-design | Mode | DF (N) | Drag (N) | ΔDF % | Drag cut % | CoP shift (mm) | Note |",
+        "| ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+    ]
+    for r in rows:
+        cop = r["cop_shift_m"]
+        note = "possible ground stall" if r["ground_stall_warning"] else ""
+        if r["off_design_state"] != "COMPLETE":
+            note = " ".join(f"{r['off_design_state']}: {r['infeasible_reason'] or 'no result'}".split())
+        lines.append(
+            f"| {r['nominal_trial_id']} | {r['off_design_trial_id']} | {r['mode']} | "
+            f"{_num(r['off_design_df_N'], '.2f')} | {_num(r['off_design_drag_N'], '.2f')} | "
+            f"{_num(r['df_change_pct'], '+.1f')} | {_num(r['drag_reduction_pct'], '+.1f')} | "
+            f"{_num(cop * 1e3 if cop is not None else None, '+.1f')} | {note.replace('|', '/')} |"
+        )
+    return lines
 
 
 def generate_study_report(
@@ -387,6 +452,10 @@ def generate_study_report(
             f"- Mean Drag bias (fast vs verify): `{corr['mean_drag_bias_pct']:.2f}%`",
         ])
 
+    mp_rows = multipoint_rows(all_trials)
+    if mp_rows:
+        md_lines.extend(_multipoint_markdown(mp_rows))
+
     report_md_path = rep_dir / "report.md"
     report_md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -399,6 +468,7 @@ def generate_study_report(
         "hypervolume_2d": hv,
         "verify_feasible_count": len(verify_feas),
         "fidelity_correlation": corr,
+        "multipoint": mp_rows,
         "winners": winner_entries,
         "files": {
             "all_trials_csv": str(rep_dir / "all_trials.csv"),

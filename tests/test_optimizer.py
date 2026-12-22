@@ -614,7 +614,7 @@ def test_slurm_runners_reattach_handles(tmp_path: Path) -> None:
     ssh = SshSlurmRunner(object(), remote_cases_root="/work/rw_runs/")
     h2 = ssh.reattach(case, "678")
     assert h2.backend == "ssh_slurm"
-    assert h2.remote_case_dir == "/work/rw_runs/case"
+    assert h2.remote_case_dir == "/work/rw_runs/exp_0007_fast/case"
 
 
 def test_case_build_failure_is_recorded_and_study_continues(tmp_path: Path) -> None:
@@ -819,3 +819,66 @@ def test_keep_after_eval_parsing_and_hash_independence() -> None:
     assert compute_provenance_hash(design, base.cfd, fidelity="fast", rapidwing_sha="a", rapidfoam_sha="b") == (
         compute_provenance_hash(design, kept.cfd, fidelity="fast", rapidwing_sha="a", rapidfoam_sha="b")
     )
+
+
+class _ResubmittingRunner(MockAsyncRunner):
+    """Moves each job to a new id on its first poll, as the SLURM runners do after a node failure."""
+
+    def poll(self, handle: RunHandle) -> RunResult | None:
+        if not handle.job_id.endswith("_retry"):
+            handle.job_id += "_retry"
+            handle.attempts += 1
+            return None
+        return super().poll(handle)
+
+
+def test_resubmitted_job_id_is_stored(tmp_path: Path) -> None:
+    study = _small_async_study()
+    with _driver(study, tmp_path / "resub", _ResubmittingRunner()) as drv:
+        trials = drv.run_exploration()
+    ran = [t for t in trials if t.job_id]
+    assert ran and all(t.job_id.endswith("_retry") for t in ran)
+
+
+def test_exploration_stops_when_no_design_can_be_submitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("rapidwing.optimize.driver._MAX_FRUITLESS_ROUNDS", 2)
+    base = _small_async_study()
+    study = replace(base, constraints=replace(base.constraints, min_slot_gap_m=0.5))
+    with _driver(study, tmp_path / "impossible", MockAsyncRunner()) as drv:
+        with pytest.raises(RuntimeError, match="No design could be submitted.*slot_gap"):
+            drv.run_exploration()
+
+
+@pytest.mark.skipif(not optuna_available(), reason="Optional optuna extra not installed")
+def test_optuna_proposes_new_designs_while_others_run(tmp_path: Path) -> None:
+    study = _small_async_study()
+    codec = DesignSpaceCodec(study.design_space)
+    proposer = OptunaProposer(seed=1)
+    first = proposer.propose(study, codec, [], [], 1)
+    with StudyStore(tmp_path / "study.db") as store:
+        store.ensure_study(study.study_name, {}, rapidwing_sha="a", rapidfoam_sha="b")
+        running = store.create_trial(
+            study_name=study.study_name, stage="explore", fidelity="fast", state="RUNNING",
+            sampler="optuna", params=first[0], design_hash="d", provenance_hash="p",
+        )
+    assert proposer.propose(study, codec, [], [running], 1) != first
+
+
+def test_multipoint_uses_the_nominal_fidelity_and_is_reported(tmp_path: Path) -> None:
+    study = _small_async_study()
+    run_dir = tmp_path / "mp"
+    with _driver(study, run_dir, MockAsyncRunner()) as drv:
+        drv.run_exploration()
+        reports = drv.run_multipoint_verification(top_k=2)  # no verified trials: nominals are fast
+        off = drv.store.list_trials(study.study_name, stage="multipoint_drs")
+    assert off and {t.fidelity for t in off} == {study.cfd.explore_fidelity}
+
+    summary = generate_study_report(study, run_dir, export_winners=False)
+    by_id = {r["off_design_trial_id"]: r for r in summary["multipoint"]}
+    assert set(by_id) == {r["off_design_trial_id"] for r in reports}
+    for r in reports:
+        assert by_id[r["off_design_trial_id"]]["nominal_trial_id"] == r["nominal_trial_id"]
+        assert by_id[r["off_design_trial_id"]]["drag_reduction_pct"] == r["drag_reduction_pct"]
+    assert "## Off-Design Check" in (run_dir / "report" / "report.md").read_text(encoding="utf-8")

@@ -10,7 +10,7 @@ on:
 # commit the cluster runs, so a RapidFOAM change cannot break RapidWing's CI unannounced.
 # Bump RAPIDFOAM_REF deliberately when RapidWing should follow a new RapidFOAM.
 env:
-  RAPIDFOAM_REF: 31450a0d8bd7abd1878118fa6260e39667b5cb75  # RapidFOAM main, 2026-12-03
+  RAPIDFOAM_REF: eef4f415701391fa58d39229cd4858dde1e63faf  # RapidFOAM main, 2026-12-22
 
 jobs:
   lint:

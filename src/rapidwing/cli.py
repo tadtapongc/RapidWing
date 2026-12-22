@@ -33,9 +33,15 @@ def _parse_overrides(raw_pairs: list[str] | None) -> dict[str, float]:
 
 def _cmd_validate(args: argparse.Namespace) -> int:
     study = StudyConfig.from_json(args.study)
+    study.check_design_space()
     params = _parse_overrides(args.set)
     design = study.build_design(params)
-    geom = build_wing_geometry(design)
+    try:
+        geom = build_wing_geometry(design)
+    except ValueError as exc:  # e.g. a slot gap no flap position can reach
+        print(f"Design: {design.name} (hash={design.content_hash()})")
+        print(f"Status: INVALID\n  [FAIL:geometry] {exc}")
+        return 1
     res = validate_wing_geometry(geom, study.constraints)
 
     print(f"Design: {design.name} (hash={design.content_hash()})")
@@ -105,6 +111,12 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
     manifest: list[dict[str, object]] = []
+    manifest_path = out_root / "sweep_manifest.json"
+
+    def _record(entry: dict[str, object]) -> None:
+        # Written after every point, so an interrupted sweep still lists the jobs it submitted.
+        manifest.append(entry)
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     runner = None
     if args.run == "local":
@@ -131,7 +143,7 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
         except Exception as exc:
             entry["valid"] = False
             entry["error"] = str(exc)
-            manifest.append(entry)
+            _record(entry)
             print(f"[{tag}] INVALID ({exc})")
             continue
 
@@ -139,7 +151,7 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
         entry["metrics"] = vres.metrics
         if not vres.valid:
             entry["violations"] = [v.message for v in vres.violations]
-            manifest.append(entry)
+            _record(entry)
             print(f"[{tag}] INVALID: {vres.summary}")
             continue
 
@@ -169,10 +181,8 @@ def _cmd_sweep(args: argparse.Namespace) -> int:
         else:
             print(f"[{tag}] VALID -> STLs exported to {pt_dir / 'stl'}")
 
-        manifest.append(entry)
+        _record(entry)
 
-    manifest_path = out_root / "sweep_manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"Wrote sweep manifest: {manifest_path}")
     return 0
 
@@ -223,7 +233,8 @@ def _cmd_optimize(args: argparse.Namespace) -> int:
         )
         runner = SshSlurmRunner(
             client,
-            remote_cases_root=args.ssh_remote_root,
+            # Trial names repeat between studies, so each study gets its own remote folder.
+            remote_cases_root=f"{args.ssh_remote_root.rstrip('/')}/{Path(args.out).resolve().name}",
             exclude=study.cfd.slurm.get("exclude"),
         )
     else:

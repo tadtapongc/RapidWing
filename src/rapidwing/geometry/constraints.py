@@ -57,6 +57,52 @@ def _box_zy_polygon(box: Box3D) -> np.ndarray:
     )
 
 
+# Largest spanwise step between the lofted sections checked against a keep-out box (m).
+_KEEPOUT_STEP_M = 0.01
+
+
+def _section_hits_box(poly_zy: np.ndarray, box: Box3D) -> bool:
+    return _point_in_box_zy(poly_zy, box) or polygons_intersect(poly_zy, _box_zy_polygon(box))
+
+
+def _parts_in_keepout(geom: WingGeometry, box: Box3D, tol: float = 1e-6) -> list[str]:
+    """Names of the wing parts that enter ``box`` anywhere along the span.
+
+    Elements are lofted linearly between stations, so sections are interpolated over the part of
+    each span the box covers. Checking only the stations would miss a box lying between them.
+    """
+    hit: list[str] = []
+    for a, b in zip(geom.stations, geom.stations[1:]):
+        x0, x1 = max(a.x, box.min[0]), min(b.x, box.max[0])
+        if x1 <= x0 + tol:
+            continue
+        uniform = a.elements is b.elements
+        n = 1 if uniform else int(np.ceil((x1 - x0) / _KEEPOUT_STEP_M)) + 1
+        for ea, eb in zip(a.elements, b.elements):
+            if ea.name in hit:
+                continue
+            for x in np.linspace(x0, x1, n):
+                t = (x - a.x) / (b.x - a.x)
+                section = ea.contour_zy if uniform else (1.0 - t) * ea.contour_zy + t * eb.contour_zy
+                if _section_hits_box(section, box):
+                    hit.append(ea.name)
+                    break
+
+    if (
+        geom.endplate_outline_zy is not None
+        and geom.endplate_x_outer > box.min[0] + tol
+        and geom.endplate_x_inner < box.max[0] - tol
+        and _section_hits_box(geom.endplate_outline_zy, box)
+    ):
+        hit.append("endplate")
+    fp = geom.footplate_box
+    if fp is not None and all(
+        fp.max[i] > box.min[i] + tol and fp.min[i] < box.max[i] - tol for i in range(3)
+    ):
+        hit.append("footplate")
+    return hit
+
+
 def validate_wing_geometry(
     geom: WingGeometry,
     constraints: ConstraintConfig | None = None,
@@ -110,7 +156,7 @@ def validate_wing_geometry(
                     "endplate_embed",
                     f"embed_m ({design.endplate.embed_m*1e3:.2f} mm) must be strictly less than "
                     f"endplate thickness ({design.endplate.thickness_m*1e3:.2f} mm)",
-                    design.endplate.embed_m - design.endplate.thickness_m,
+                    design.endplate.embed_m - (design.endplate.thickness_m - 1e-4),
                 )
             )
 
@@ -223,20 +269,6 @@ def validate_wing_geometry(
                         )
                     )
 
-            # Keep-out boxes check (e.g., 75 mm tire keep-out zones)
-            for k_idx, kbox in enumerate(geom.keepout_boxes):
-                if st.x >= kbox.min[0] - 1e-6 and st.x <= kbox.max[0] + 1e-6:
-                    if _point_in_box_zy(el.contour_zy, kbox) or polygons_intersect(
-                        el.contour_zy, _box_zy_polygon(kbox)
-                    ):
-                        violations.append(
-                            ConstraintViolation(
-                                "keepout_box",
-                                f"{el.name}: intersects keepout_box[{k_idx}]",
-                                1.0,
-                            )
-                        )
-
         # 3. Pairwise element collision & minimum clearance (skip duplicate uniform-span stations)
         if st_idx > 0 and elems is geom.stations[st_idx - 1].elements:
             continue
@@ -298,6 +330,13 @@ def validate_wing_geometry(
                     f"endplate protrudes outside rules_box by {ep_out*1e3:.2f} mm",
                     ep_out,
                 )
+            )
+
+    # 6. Keep-out boxes (e.g., 75 mm tire keep-out zones)
+    for k_idx, kbox in enumerate(geom.keepout_boxes):
+        for part in _parts_in_keepout(geom, kbox):
+            violations.append(
+                ConstraintViolation("keepout_box", f"{part}: intersects keepout_box[{k_idx}]", 1.0)
             )
 
     if min_clearance_seen < float("inf"):

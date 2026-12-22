@@ -3,6 +3,9 @@
 Uses smooth Spline curves for airfoil upper/lower surfaces (yielding 3 clean analytical
 NURBS faces per element in SolidWorks—never faceted polylines) while maintaining <0.1 mm
 Hausdorff parity with the pure-NumPy STL engine.
+
+``WingGeometry`` is in metres but STEP files declare millimetres (build123d's default unit), so
+every coordinate is scaled to mm here; otherwise CAD opens the wing 1000 times too small.
 """
 
 from __future__ import annotations
@@ -12,6 +15,8 @@ from pathlib import Path
 import numpy as np
 
 from rapidwing.schema import ElementSection2D, WingGeometry
+
+_MM_PER_M = 1e3
 
 
 def build123d_available() -> bool:
@@ -24,7 +29,7 @@ def build123d_available() -> bool:
 
 
 def _section_face_build123d(sec: ElementSection2D, x_pos: float):
-    """Build a smooth NURBS Face at plane ``x = x_pos`` in world ``(x, y, z)``."""
+    """Build a smooth NURBS Face at plane ``x = x_pos`` (m) in world ``(x, y, z)``, in mm."""
     from build123d import Face, Line, Spline, Wire
 
     # Downsample slightly for clean NURBS interpolation (still <0.02 mm accurate)
@@ -32,7 +37,9 @@ def _section_face_build123d(sec: ElementSection2D, x_pos: float):
     l_pts = sec.lower_zy
 
     def _to_3d(arr_zy: np.ndarray) -> list[tuple[float, float, float]]:
-        return [(float(x_pos), float(p[1]), float(p[0])) for p in arr_zy]
+        return [
+            (float(x_pos) * _MM_PER_M, float(p[1]) * _MM_PER_M, float(p[0]) * _MM_PER_M) for p in arr_zy
+        ]
 
     edges = []
     if sec.gurney_zy is not None:
@@ -46,13 +53,13 @@ def _section_face_build123d(sec: ElementSection2D, x_pos: float):
         te_top = g_pts[2]
     else:
         edges.append(Spline(_to_3d(u_pts)))
-        te_top = (float(x_pos), float(u_pts[-1, 1]), float(u_pts[-1, 0]))
+        te_top = _to_3d(u_pts[-1:])[0]
 
     edges.append(Spline(_to_3d(l_pts[::-1])))
-    te_bot = (float(x_pos), float(l_pts[-1, 1]), float(l_pts[-1, 0]))
+    te_bot = _to_3d(l_pts[-1:])[0]
 
     # Finite trailing edge closure segment
-    if np.linalg.norm(np.array(te_top) - np.array(te_bot)) > 1e-7:
+    if np.linalg.norm(np.array(te_top) - np.array(te_bot)) > 1e-4:
         edges.append(Line(te_top, te_bot))
 
     wire = Wire(edges)
@@ -92,7 +99,7 @@ def export_wing_step(
             geom.stations[0].elements[idx].contour_zy,
             geom.stations[1].elements[idx].contour_zy,
         ):
-            solid = extrude(faces[0], amount=xs[-1] - xs[0], dir=(1, 0, 0))
+            solid = extrude(faces[0], amount=(xs[-1] - xs[0]) * _MM_PER_M, dir=(1, 0, 0))
         else:
             solid = loft(faces, ruled=False)
         solid.label = elem_name
@@ -100,14 +107,14 @@ def export_wing_step(
 
     if ep.enabled and geom.endplate_outline_zy is not None:
         pts3 = [
-            (float(geom.endplate_x_inner), float(p[1]), float(p[0]))
+            (geom.endplate_x_inner * _MM_PER_M, float(p[1]) * _MM_PER_M, float(p[0]) * _MM_PER_M)
             for p in geom.endplate_outline_zy
         ]
         ep_edges = [Line(pts3[i], pts3[(i + 1) % len(pts3)]) for i in range(len(pts3))]
         ep_face = Face(Wire(ep_edges))
         ep_solid = extrude(
             ep_face,
-            amount=geom.endplate_x_outer - geom.endplate_x_inner,
+            amount=(geom.endplate_x_outer - geom.endplate_x_inner) * _MM_PER_M,
             dir=(1, 0, 0),
         )
         ep_solid.label = "endplate"
@@ -117,14 +124,9 @@ def export_wing_step(
         from build123d import Box, Pos
 
         fb = geom.footplate_box
-        cx = 0.5 * (fb.min[0] + fb.max[0])
-        cy = 0.5 * (fb.min[1] + fb.max[1])
-        cz = 0.5 * (fb.min[2] + fb.max[2])
-        fp_solid = Pos(cx, cy, cz) * Box(
-            fb.max[0] - fb.min[0],
-            fb.max[1] - fb.min[1],
-            fb.max[2] - fb.min[2],
-        )
+        lo = [v * _MM_PER_M for v in fb.min]
+        hi = [v * _MM_PER_M for v in fb.max]
+        fp_solid = Pos(*(0.5 * (a + b) for a, b in zip(lo, hi))) * Box(*(b - a for a, b in zip(lo, hi)))
         fp_solid.label = "footplate"
         solids.append(fp_solid)
 
@@ -139,19 +141,19 @@ def compute_stl_step_hausdorff_mm(
     stl_vertices: np.ndarray,
     step_path: str | Path,
     *,
-    deflection_m: float = 2e-5,
+    deflection_mm: float = 0.02,
 ) -> float:
-    """Compute one-sided max vertex distance (mm) from STL vertices to tessellated STEP surface."""
+    """One-sided max vertex distance (mm) from STL vertices (m) to the tessellated STEP surface (mm)."""
     from build123d import import_step
     from scipy.spatial import cKDTree
 
     shape = import_step(str(step_path))
     step_pts_list: list[tuple[float, float, float]] = []
     for face in shape.faces():
-        verts, _tris = face.tessellate(tolerance=deflection_m)
+        verts, _tris = face.tessellate(tolerance=deflection_mm)
         for v in verts:
             step_pts_list.append((float(v.X), float(v.Y), float(v.Z)))
     step_pts = np.asarray(step_pts_list, dtype=float)
     tree = cKDTree(step_pts)
-    dists, _ = tree.query(stl_vertices, k=1)
-    return float(np.max(dists)) * 1e3
+    dists, _ = tree.query(np.asarray(stl_vertices, dtype=float) * _MM_PER_M, k=1)
+    return float(np.max(dists))

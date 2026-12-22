@@ -4,12 +4,10 @@
  * Model/Domain framing, 3D flow arrow, ground grid, and click-to-highlight part chips.
  */
 
-const WING_3D_COLORS = {
-  mainplane: 0x38bdf8,
-  flap1: 0x34d399,
-  flap2: 0xf472b6,
-  endplate: 0xa78bfa,
-  footplate: 0xfbbf24,
+/** Scene colours; the background itself is the container's CSS. */
+const SCENE_COLORS = {
+  gridAxis: 0x35383f, grid: 0x1f2126, line: 0x868990, floor: 0x111214,
+  badgeText: '#b8bbc2', badgeFill: 'rgba(17, 18, 20, 0.8)',
 };
 
 class Wing3DViewer {
@@ -55,13 +53,12 @@ class Wing3DViewer {
     const h = this.container.clientHeight || 440;
 
     this.scene = new THREE.Scene();
-    const isLight = document.body.classList.contains('light-theme');
-    this.scene.background = new THREE.Color(isLight ? 0xf1f5f9 : 0x08090d);
-    this.scene.fog = new THREE.FogExp2(isLight ? 0xf1f5f9 : 0x08090d, isLight ? 0.014 : 0.022);
+    this.colors = SCENE_COLORS;
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.01, 500);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(w, h);
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.autoClear = false;
     this.container.innerHTML = '';
@@ -72,12 +69,12 @@ class Wing3DViewer {
     this.controls.dampingFactor = 0.06;
 
     // Studio aero lighting (mirrors RapidFOAM viewer.js)
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.45));
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 0.75));
-    const dir1 = new THREE.DirectionalLight(0x00d2ff, 0.65);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x272a2f, 0.5));
+    const dir1 = new THREE.DirectionalLight(0xffffff, 0.45);
     dir1.position.set(15, 22, 18);
     this.scene.add(dir1);
-    const dir2 = new THREE.DirectionalLight(0xffffff, 0.55);
+    const dir2 = new THREE.DirectionalLight(0xffffff, 0.3);
     dir2.position.set(-15, 12, -18);
     this.scene.add(dir2);
 
@@ -91,7 +88,7 @@ class Wing3DViewer {
     this.cofrMarker = new THREE.Group();
     const cofrSphere = new THREE.Mesh(
       new THREE.SphereGeometry(0.032, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xf97316 })
+      new THREE.MeshBasicMaterial({ color: 0xe76624 })
     );
     const cofrAxes = new THREE.AxesHelper(0.14);
     this.cofrMarker.add(cofrSphere);
@@ -106,8 +103,8 @@ class Wing3DViewer {
     this.groundGrid = new THREE.GridHelper(
       60,
       60,
-      isLight ? 0x0284c7 : 0x00d2ff,
-      isLight ? 0xcbd5e1 : 0x1e293b
+      this.colors.gridAxis,
+      this.colors.grid
     );
     this.groundGrid.visible = this.showGround;
     this.scene.add(this.groundGrid);
@@ -116,7 +113,7 @@ class Wing3DViewer {
       new THREE.Vector3(0, 0, -1),
       new THREE.Vector3(0.25, 0.85, 0.85),
       0.55,
-      0x00e5ff,
+      0x868990,
       0.14,
       0.08
     );
@@ -179,44 +176,20 @@ class Wing3DViewer {
     if (this._onResize) this._onResize();
   }
 
-  setTheme(isLight) {
-    if (this.scene) {
-      this.scene.background = new THREE.Color(isLight ? 0xf1f5f9 : 0x08090d);
-      this.scene.fog = new THREE.FogExp2(isLight ? 0xf1f5f9 : 0x08090d, isLight ? 0.014 : 0.022);
-      if (this.groundGrid) {
-        const pos = this.groundGrid.position.clone();
-        this.scene.remove(this.groundGrid);
-        this.groundGrid = new THREE.GridHelper(
-          60,
-          60,
-          isLight ? 0x0284c7 : 0x00d2ff,
-          isLight ? 0xcbd5e1 : 0x1e293b
-        );
-        this.groundGrid.position.copy(pos);
-        this.groundGrid.visible = this.showGround;
-        this.scene.add(this.groundGrid);
-      }
-    }
-  }
-
-  _createCanvasTextSprite(text, color = '#00f0ff', bgColor = 'rgba(15, 23, 42, 0.88)', scaleFactor = 1.0) {
+  _createCanvasTextSprite(text, scaleFactor = 1.0) {
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 80;
     const ctx = canvas.getContext('2d');
 
-    ctx.fillStyle = bgColor;
+    ctx.fillStyle = this.colors.badgeFill;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(4, 4, 312, 72, 12);
     else ctx.rect(4, 4, 312, 72);
     ctx.fill();
 
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = color;
+    ctx.font = "500 26px Inter, 'Segoe UI', sans-serif";
+    ctx.fillStyle = this.colors.badgeText;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 160, 40);
@@ -300,13 +273,13 @@ class Wing3DViewer {
       // RapidFOAM-style Wind Tunnel Domain Assembly
       const domGroup = new THREE.Group();
 
-      // 1. Vibrant Neon Cyan Domain Wireframe Cage
-      domGroup.add(new THREE.Box3Helper(this.domainBox, 0x00f0ff));
+      // 1. Domain Wireframe Cage
+      domGroup.add(new THREE.Box3Helper(this.domainBox, this.colors.line));
 
       // 2. Corner Accent Spheres (8 vertices)
       const spR = Math.max(0.055, Math.min(size.x, size.y, size.z) * 0.022);
       const spGeo = new THREE.SphereGeometry(spR, 10, 10);
-      const spMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const spMat = new THREE.MeshBasicMaterial({ color: this.colors.line });
       const corners = [
         [minVec.x, minVec.y, minVec.z], [maxVec.x, minVec.y, minVec.z],
         [minVec.x, maxVec.y, minVec.z], [maxVec.x, maxVec.y, minVec.z],
@@ -322,55 +295,55 @@ class Wing3DViewer {
       // 3. Translucent Wind Tunnel Enclosure Volume
       const volMesh = new THREE.Mesh(
         new THREE.BoxGeometry(size.x, size.y, size.z),
-        new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: this.colors.line, transparent: true, opacity: 0.03, side: THREE.DoubleSide, depthWrite: false })
       );
       volMesh.position.copy(center);
       domGroup.add(volMesh);
 
-      // 4. Inlet Face (+Z) & INLET ➔ Sprite Badge (flow along -Z)
+      // 4. Inlet face (+Z) and its label (flow along -Z)
       const inletPos = new THREE.Vector3(center.x, center.y, maxVec.z);
       const inletMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(size.x, size.y),
-        new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: 0x338ced, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
       );
       inletMesh.position.copy(inletPos);
       domGroup.add(inletMesh);
-      const inletBadge = this._createCanvasTextSprite('INLET  ➔', '#00f0ff', 'rgba(15, 23, 42, 0.9)', badgeScale);
+      const inletBadge = this._createCanvasTextSprite('Inlet', badgeScale);
       inletBadge.position.set(inletPos.x, inletPos.y, inletPos.z + 0.18);
       domGroup.add(inletBadge);
 
-      // 5. Outlet Face (-Z) & ➔ OUTLET Sprite Badge
+      // 5. Outlet face (-Z) and its label
       const outletPos = new THREE.Vector3(center.x, center.y, minVec.z);
       const outletMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(size.x, size.y),
-        new THREE.MeshBasicMaterial({ color: 0xea580c, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: 0xe76624, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
       );
       outletMesh.position.copy(outletPos);
       domGroup.add(outletMesh);
-      const outletBadge = this._createCanvasTextSprite('➔  OUTLET', '#f97316', 'rgba(30, 20, 15, 0.9)', badgeScale);
+      const outletBadge = this._createCanvasTextSprite('Outlet', badgeScale);
       outletBadge.position.set(outletPos.x, outletPos.y, outletPos.z - 0.18);
       domGroup.add(outletBadge);
 
       // 6. Dark Floor Sheet inside Domain
       const floorMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(size.x, size.z),
-        new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: this.colors.floor, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
       );
       floorMesh.rotation.x = -Math.PI / 2;
       floorMesh.position.set(center.x, minVec.y, center.z);
       domGroup.add(floorMesh);
 
-      // 7. Symmetry Plane (X = symmetryPlane) + SYMMETRY Sprite Badge
+      // 7. Symmetry Plane (X = symmetryPlane) and its label
       const symX = typeof symmetryPlane === 'number' ? symmetryPlane : minVec.x;
       const symMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(size.z, size.y),
-        new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: this.colors.line, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
       );
       symMesh.rotation.y = Math.PI / 2;
       symMesh.position.set(symX, center.y, center.z);
       domGroup.add(symMesh);
 
-      const symBadge = this._createCanvasTextSprite(`SYMMETRY (${symX}m)`, '#38bdf8', 'rgba(15, 23, 42, 0.85)', badgeScale * 0.9);
+      const symBadge = this._createCanvasTextSprite(`Symmetry, ${symX} m`, badgeScale);
       symBadge.position.set(symX, maxVec.y - Math.min(0.45, size.y * 0.18), center.z);
       domGroup.add(symBadge);
 
@@ -401,7 +374,7 @@ class Wing3DViewer {
             new THREE.Vector3(wb.min[0], wb.min[1], wb.min[2]),
             new THREE.Vector3(wb.max[0], wb.max[1], wb.max[2])
           );
-          const color = String(wb.name || '').toLowerCase().includes('near') ? 0x10b981 : 0xa78bfa;
+          const color = String(wb.name || '').toLowerCase().includes('near') ? 0x00a888 : 0x9887ef;
           this.wakeGroup.add(new THREE.Box3Helper(b3, color));
         }
       }
@@ -432,7 +405,7 @@ class Wing3DViewer {
     if (!mesh) return;
     const orig = mesh.userData.originalColor;
     mesh.material.color.setHex(0xffffff);
-    mesh.material.emissive.setHex(0x38bdf8);
+    mesh.material.emissive.setHex(0x1f4f85);
     mesh.material.emissiveIntensity = 0.6;
     setTimeout(() => {
       if (!mesh.material) return;
@@ -469,11 +442,11 @@ class Wing3DViewer {
     for (const [name, pdata] of Object.entries(bundle.parts || {})) {
       const geom = loader.parse(pdata.stl);
       geom.computeVertexNormals();
-      const color = WING_3D_COLORS[name] || 0x60a5fa;
+      const color = parseInt(partColor(name).slice(1), 16);
       const mat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.35,
-        metalness: 0.32,
+        roughness: 0.65,
+        metalness: 0.1,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(geom, mat);
@@ -491,7 +464,7 @@ class Wing3DViewer {
         new THREE.Vector3(rb.min[0], rb.min[1], rb.min[2]),
         new THREE.Vector3(rb.max[0], rb.max[1], rb.max[2])
       );
-      this.rulesHelper = new THREE.Box3Helper(b3, 0xf59e0b);
+      this.rulesHelper = new THREE.Box3Helper(b3, 0xd28e05);
       this.rulesHelper.visible = this.showRules;
       this.scene.add(this.rulesHelper);
     }
@@ -502,7 +475,7 @@ class Wing3DViewer {
         new THREE.Vector3(db.min[0], db.min[1], db.min[2]),
         new THREE.Vector3(db.max[0], db.max[1], db.max[2])
       );
-      this.domainHelper = new THREE.Box3Helper(this.domainBox, 0x3b82f6);
+      this.domainHelper = new THREE.Box3Helper(this.domainBox, this.colors.line);
       this.domainHelper.visible = this.showDomain;
       this.scene.add(this.domainHelper);
     }

@@ -79,7 +79,7 @@ pip install -e ".[2d,dev]"
 
 ### Launch RapidWing Web Studio (1-Click)
 
-Double-click **`run_app.bat`** (Windows) or run **`./run_app.sh`** (Linux/macOS). It automatically sets up `.venv`, installs dependencies, and opens **RapidWing Studio** at `http://127.0.0.1:8001` (4-tab Wing Designer, HPC Study & Sweep Launcher, Live Pareto/Sweep Explorer, and Side-by-Side Compare & Export).
+Double-click **`run_app.bat`** (Windows) or run **`./run_app.sh`** (Linux/macOS). It automatically sets up `.venv`, installs dependencies, and opens **RapidWing Studio** at `http://127.0.0.1:8001` with six tabs: Wing designer, CFD setup, Optimization, Cluster & jobs, Pareto & sweeps, and Archive & compare.
 
 ### 1. Validate a baseline wing (`< 15 ms`)
 
@@ -178,7 +178,8 @@ rapidwing screen2d studies/rear_wing_3elem.json \
 PYTHONPATH=src:../RapidFOAM/src pytest -v
 ```
 
-See [docs/KNOWLEDGE_BASE.md](docs/KNOWLEDGE_BASE.md) for the architecture, conventions, and developer guide.
+The [wiki](wiki/index.md) covers the architecture, conventions and developer guide. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md), and [AGENTS.md](AGENTS.md) holds the rules for AI coding agents.
 
 ## License
 

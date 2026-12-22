@@ -150,7 +150,7 @@ def build_2d_gmsh_mesh(
             gmsh.model.addPhysicalGroup(2, [side_surfs[0]], name="inlet")
             gmsh.model.addPhysicalGroup(2, [side_surfs[1]], name="top")
             gmsh.model.addPhysicalGroup(2, [side_surfs[2]], name="outlet")
-            gmsh.model.addPhysicalGroup(2, [side_surfs[3]], name="ground" if ground_y is not None else "bottom")
+            gmsh.model.addPhysicalGroup(2, [side_surfs[3]], name="ground")
             cursor = 4
             for sec in sections:
                 n_c = len(elem_curves[sec.name])
@@ -178,7 +178,11 @@ def write_2d_openfoam_case(
     msh_filename: str = "wing2d.msh",
     openfoam_source: str = "$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc",
 ) -> Path:
-    """Write a lightweight, self-contained 2D OpenFOAM v2606 ``simpleFoam`` case directory."""
+    """Write a lightweight, self-contained 2D OpenFOAM v2606 ``simpleFoam`` case directory.
+
+    ``ground_mode`` sets the lower boundary, patch ``ground`` in ``build_2d_gmsh_mesh``: the
+    track for a front wing (``moving`` or ``fixed``), or a far boundary (``slip``).
+    """
     base = Path(case_dir)
     for sub in ("0", "constant", "system"):
         (base / sub).mkdir(parents=True, exist_ok=True)
@@ -191,20 +195,24 @@ def write_2d_openfoam_case(
     k_val = 1.5 * (velocity * turbulence_intensity) ** 2
     nu = 1.516e-5
     omega_val = max(k_val / (10.0 * nu), 1.0)
-    bottom_name = "ground" if ground_mode == "moving" else "bottom"
-    bottom_u_bc = (
-        f"type fixedValue; value uniform (0 0 {-velocity:.6g});"
-        if ground_mode == "moving"
-        else "type slip;"
-    )
+    # The ground is a wall (wall functions, wall distance) unless it is a slip boundary.
+    wall_names = [*elem_names, "ground"] if ground_mode in ("moving", "fixed") else elem_names
+    slip_ground = "" if "ground" in wall_names else "    ground       { type slip; }\n"
+    wall_u = {name: "type noSlip;" for name in wall_names}
+    if ground_mode == "moving":
+        wall_u["ground"] = f"type fixedValue; value uniform (0 0 {-velocity:.6g});"
 
-    elem_u_block = "\n".join(f"    {n} {{ type noSlip; }}" for n in elem_names)
-    elem_p_block = "\n".join(f"    {n} {{ type zeroGradient; }}" for n in elem_names)
-    elem_k_block = "\n".join(f"    {n} {{ type kqRWallFunction; value uniform {k_val:.6e}; }}" for n in elem_names)
-    elem_w_block = "\n".join(
-        f"    {n} {{ type omegaWallFunction; value uniform {omega_val:.6e}; }}" for n in elem_names
+    elem_u_block = slip_ground + "\n".join(f"    {n} {{ {bc} }}" for n, bc in wall_u.items())
+    elem_p_block = slip_ground + "\n".join(f"    {n} {{ type zeroGradient; }}" for n in wall_names)
+    elem_k_block = slip_ground + "\n".join(
+        f"    {n} {{ type kqRWallFunction; value uniform {k_val:.6e}; }}" for n in wall_names
     )
-    elem_nut_block = "\n".join(f"    {n} {{ type nutUSpaldingWallFunction; value uniform 0; }}" for n in elem_names)
+    elem_w_block = slip_ground + "\n".join(
+        f"    {n} {{ type omegaWallFunction; value uniform {omega_val:.6e}; }}" for n in wall_names
+    )
+    elem_nut_block = slip_ground + "\n".join(
+        f"    {n} {{ type nutUSpaldingWallFunction; value uniform 0; }}" for n in wall_names
+    )
 
     (base / "0" / "U").write_text(
         f"""FoamFile {{ version 2.0; format ascii; class volVectorField; object U; }}
@@ -215,7 +223,6 @@ boundaryField
     inlet        {{ type fixedValue; value uniform (0 0 {-velocity:.6g}); }}
     outlet       {{ type inletOutlet; inletValue uniform (0 0 {-velocity:.6g}); value uniform (0 0 {-velocity:.6g}); }}
     top          {{ type slip; }}
-    {bottom_name:12s} {{ {bottom_u_bc} }}
     frontAndBack {{ type empty; }}
 {elem_u_block}
 }}
@@ -232,7 +239,6 @@ boundaryField
     inlet        {{ type zeroGradient; }}
     outlet       {{ type fixedValue; value uniform 0; }}
     top          {{ type slip; }}
-    {bottom_name:12s} {{ type zeroGradient; }}
     frontAndBack {{ type empty; }}
 {elem_p_block}
 }}
@@ -249,7 +255,6 @@ boundaryField
     inlet        {{ type fixedValue; value uniform {k_val:.6e}; }}
     outlet       {{ type zeroGradient; }}
     top          {{ type slip; }}
-    {bottom_name:12s} {{ type zeroGradient; }}
     frontAndBack {{ type empty; }}
 {elem_k_block}
 }}
@@ -266,7 +271,6 @@ boundaryField
     inlet        {{ type fixedValue; value uniform {omega_val:.6e}; }}
     outlet       {{ type zeroGradient; }}
     top          {{ type slip; }}
-    {bottom_name:12s} {{ type zeroGradient; }}
     frontAndBack {{ type empty; }}
 {elem_w_block}
 }}
@@ -283,7 +287,6 @@ boundaryField
     inlet        {{ type calculated; value uniform 0; }}
     outlet       {{ type calculated; value uniform 0; }}
     top          {{ type slip; }}
-    {bottom_name:12s} {{ type calculated; value uniform 0; }}
     frontAndBack {{ type empty; }}
 {elem_nut_block}
 }}
@@ -392,12 +395,15 @@ relaxationFactors
         encoding="utf-8",
     )
 
+    # gmshToFoam makes every patch type "patch"; wall functions and meshWave need "wall".
+    wall_types = "\n".join(f"    {n} {{ type wall; }}" for n in wall_names)
     (base / "system" / "changeDictionaryDict").write_text(
-        """FoamFile { version 2.0; format ascii; class dictionary; object changeDictionaryDict; }
+        f"""FoamFile {{ version 2.0; format ascii; class dictionary; object changeDictionaryDict; }}
 boundary
-{
-    frontAndBack { type empty; }
-}
+{{
+    frontAndBack {{ type empty; }}
+{wall_types}
+}}
 """,
         encoding="utf-8",
     )
@@ -405,7 +411,7 @@ boundary
     allrun = base / "Allrun"
     allrun.write_text(
         f"""#!/bin/bash
-set -euo pipefail
+set -eo pipefail  # no -u: the OpenFOAM bashrc reads unset variables
 source {openfoam_source}
 gmshToFoam {msh_filename} > log.gmshToFoam 2>&1
 changeDictionary > log.changeDictionary 2>&1
@@ -479,6 +485,28 @@ def lift_2d_bounds_to_3d(
     return lifted
 
 
+def _read_2d_coefficients(path: Path, window: int = 50) -> tuple[float, float] | None:
+    """Mean ``(Cl, Cd)`` of the last ``window`` iterations of an OpenFOAM ``coefficient.dat``.
+
+    Columns are found by name: v2606 writes ``Time Cd Cd(f) Cd(r) Cl ...``, other versions differ.
+    """
+    names: list[str] = []
+    rows: list[list[str]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        cols = line.lstrip("# \t").split()
+        if line.lstrip().startswith("#"):
+            if "Cd" in cols and "Cl" in cols:
+                names = cols
+        elif cols and len(cols) == len(names):
+            rows.append(cols)
+    if not rows:
+        return None
+    i_cl, i_cd = names.index("Cl"), names.index("Cd")
+    tail = np.array([[float(r[i_cl]), float(r[i_cd])] for r in rows[-window:]])
+    cl, cd = tail.mean(axis=0)
+    return float(cl), float(cd)
+
+
 Eval2DFn = Callable[[int, dict[str, float], list[ElementSection2D], Path], Screen2DResult]
 
 
@@ -501,6 +529,8 @@ def run_2d_screen(
     proposer = SobolProposer(seed=seed)
     cands = proposer.propose(study, codec, [], [], n_samples)
 
+    openfoam_source = study.cfd.slurm.get("openfoam_source")
+    source_kw = {"openfoam_source": str(openfoam_source)} if openfoam_source else {}
     results: list[Screen2DResult] = []
     for idx, params in enumerate(cands):
         design = study.build_design(params, name=f"s2d_{idx:04d}")
@@ -524,8 +554,10 @@ def run_2d_screen(
                 cdir,
                 sections,
                 velocity=study.cfd.velocity,
-                ground_mode=study.cfd.ground_mode,
+                # Without a ground (rear wing) the lower boundary is far away, whatever the 3D setup.
+                ground_mode=study.cfd.ground_mode if ground_y is not None else "slip",
                 turbulence_intensity=study.cfd.turbulence_intensity,
+                **source_kw,
             )
             if gmsh_available():
                 build_2d_gmsh_mesh(sections, cdir / "wing2d.msh", ground_y=ground_y)
@@ -536,15 +568,9 @@ def run_2d_screen(
                 converged = proc.returncode == 0
                 coeff_files = sorted((cdir / "postProcessing" / "forceCoeffs").glob("*/coefficient.dat"))
                 if converged and coeff_files:
-                    rows = [
-                        line.split()
-                        for line in coeff_files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
-                        if line.strip() and not line.strip().startswith("#")
-                    ]
-                    if rows:
-                        tail = rows[-50:]
-                        cd_2d = float(np.mean([float(r[1]) for r in tail]))
-                        cl_2d = float(np.mean([float(r[3]) for r in tail]))
+                    coeffs = _read_2d_coefficients(coeff_files[-1])
+                    if coeffs is not None:
+                        cl_2d, cd_2d = coeffs
                         ld_2d = cl_2d / max(abs(cd_2d), 1e-6)
             res = Screen2DResult(
                 index=idx,

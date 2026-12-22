@@ -1,0 +1,6 @@
+# Text files are LF in the repository and on checkout, so the tree is clean from Windows and WSL.
+* text=auto eol=lf
+*.bat text eol=crlf
+# Airfoil files keep the bytes they were published with.
+*.dat -text
+*.png binary

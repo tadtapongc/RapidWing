@@ -1,6 +1,5 @@
 /**
  * Pro Studio UX enhancements (Phase A + Report Export):
- *  - Dark / Light ("Design Report") theme toggle persisted in localStorage
  *  - Draggable split-pane resizers + 1-click inspector collapse/restore
  *  - Live HPC Activity Ticker pill in the top navbar
  *  - Ctrl+K / Cmd+K Command Palette (tabs, studies, trials, actions)
@@ -8,12 +7,10 @@
  */
 
 const studioUX = {
-  theme: 'dark',
   cmdkActiveIdx: 0,
   cmdkFiltered: [],
 
   init() {
-    this._initTheme();
     this._initSplitResizers();
     this._initCommandPalette();
     document.getElementById('nav-hpc-ticker')?.addEventListener('click', () => {
@@ -24,45 +21,6 @@ const studioUX = {
         exportAeroDesignReport(state.pareto);
       }
     });
-  },
-
-  // -------------------- DARK / LIGHT REPORT THEME --------------------
-  _initTheme() {
-    const saved = localStorage.getItem('rapidwing_theme') || 'dark';
-    this.applyTheme(saved, false);
-    document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
-      this.applyTheme(this.theme === 'dark' ? 'light' : 'dark', true);
-    });
-  },
-
-  applyTheme(mode, notify = false) {
-    this.theme = mode === 'light' ? 'light' : 'dark';
-    const isLight = this.theme === 'light';
-    document.body.classList.toggle('light-theme', isLight);
-    document.body.classList.toggle('dark-theme', !isLight);
-    localStorage.setItem('rapidwing_theme', this.theme);
-
-    const sun = document.getElementById('icon-theme-sun');
-    const moon = document.getElementById('icon-theme-moon');
-    if (sun) sun.style.display = isLight ? 'none' : '';
-    if (moon) moon.style.display = isLight ? '' : 'none';
-
-    // Sync Three.js viewers & charts
-    if (typeof state !== 'undefined') {
-      if (state.viewer3d && state.viewer3d.setTheme) state.viewer3d.setTheme(isLight);
-      if (state.cfdSetup && state.cfdSetup.viewer && state.cfdSetup.viewer.setTheme) {
-        state.cfdSetup.viewer.setTheme(isLight);
-      }
-      if (state.pareto && state.pareto.runData) {
-        state.pareto.render();
-      }
-      if (state.lastPreview && typeof renderWing2DSVG === 'function') {
-        renderWing2DSVG(document.getElementById('svg-2d-canvas'), state.lastPreview);
-      }
-    }
-    if (notify && typeof toast === 'function') {
-      toast(isLight ? 'Switched to Light Report Theme' : 'Switched to Dark Aero Theme', 'ok');
-    }
   },
 
   // -------------------- DRAGGABLE SPLIT PANES & COLLAPSE --------------------
@@ -161,11 +119,11 @@ const studioUX = {
       const prog = trials.length ? ` · ${feas.length}/${trials.length}` : '';
       const jStr = bestJ !== null ? ` · Best J ${bestJ.toFixed(1)}` : '';
       txt.textContent = `${nRun} running`;
-      btn.title = `HPC Active: ${nRun} running${prog}${jStr} — click to inspect`;
+      btn.title = `Active: ${nRun} running${prog}${jStr}. Click to inspect`;
       btn.classList.add('visible');
     } else if (feas.length > 0 && bestJ !== null) {
-      txt.textContent = `J ${bestJ.toFixed(1)}`;
-      btn.title = `${feas.length} feasible trials · Best J ${bestJ.toFixed(1)} — click to inspect`;
+      txt.textContent = `Best J ${bestJ.toFixed(1)}`;
+      btn.title = `${feas.length} feasible trials · Best J ${bestJ.toFixed(1)}. Click to inspect`;
       btn.classList.add('visible');
     } else {
       btn.classList.remove('visible');
@@ -227,24 +185,24 @@ const studioUX = {
 
   _buildCmdkItems() {
     const items = [
-      { label: 'Go to Wing Designer', cat: 'Tab', run: () => switchTab('tab-designer') },
-      { label: 'Go to CFD Setup (RapidFOAM)', cat: 'Tab', run: () => switchTab('tab-cfd') },
-      { label: 'Go to Optimization & Launcher', cat: 'Tab', run: () => switchTab('tab-launcher') },
-      { label: 'Go to Pareto & Sweeps Explorer', cat: 'Tab', run: () => switchTab('tab-pareto') },
-      { label: 'Go to Archive & Compare', cat: 'Tab', run: () => switchTab('tab-compare') },
-      { label: 'Toggle Dark / Light Report Theme', cat: 'Action', run: () => this.applyTheme(this.theme === 'dark' ? 'light' : 'dark', true) },
-      { label: 'Open Realtime Study JSON Drawer', cat: 'Action', run: () => toggleJsonDrawer() },
-      { label: 'Save Active Study Preset', cat: 'Action', run: () => saveDraftStudy() },
-      { label: 'Refresh RapidFOAM Mesh & Layer Plan', cat: 'CFD', run: () => { switchTab('tab-cfd'); state.cfdSetup?.refreshPlan(true); } },
-      { label: 'Export FSAE Aero Design Report (HTML/PDF)', cat: 'Report', run: () => state.pareto && exportAeroDesignReport(state.pareto) },
-      { label: 'Check Design Space Bounds (128 Sobol)', cat: 'Optimize', run: () => { switchTab('tab-launcher'); document.getElementById('btn-check-feasibility')?.click(); } },
-      { label: 'Open Cluster SSH Connection Dialog', cat: 'HPC', run: () => document.getElementById('btn-open-ssh')?.click() },
+      { label: 'Go to wing designer', cat: 'Tab', run: () => switchTab('tab-designer') },
+      { label: 'Go to CFD setup', cat: 'Tab', run: () => switchTab('tab-cfd') },
+      { label: 'Go to optimization', cat: 'Tab', run: () => switchTab('tab-launcher') },
+      { label: 'Go to cluster & jobs', cat: 'Tab', run: () => switchTab('tab-cluster') },
+      { label: 'Go to Pareto & sweeps', cat: 'Tab', run: () => switchTab('tab-pareto') },
+      { label: 'Go to archive & compare', cat: 'Tab', run: () => switchTab('tab-compare') },
+      { label: 'Open study JSON', cat: 'Action', run: () => toggleJsonDrawer() },
+      { label: 'Save study', cat: 'Action', run: () => saveDraftStudy() },
+      { label: 'Refresh mesh plan', cat: 'CFD', run: () => { switchTab('tab-cfd'); state.cfdSetup?.refreshPlan(true); } },
+      { label: 'Export design report', cat: 'Report', run: () => state.pareto && exportAeroDesignReport(state.pareto) },
+      { label: 'Check design variable bounds', cat: 'Optimize', run: () => { switchTab('tab-launcher'); document.getElementById('btn-check-feasibility')?.click(); } },
+      { label: 'Connect to the cluster', cat: 'Cluster', run: () => document.getElementById('btn-open-ssh')?.click() },
     ];
 
     if (typeof state !== 'undefined' && Array.isArray(state.studies)) {
       for (const s of state.studies) {
         items.push({
-          label: `Load Study: ${s.study_name} (${s.file})`,
+          label: `Load study: ${s.study_name} (${s.file})`,
           cat: 'Study',
           run: async () => {
             if (await switchStudy(s.file)) toast(`Loaded ${s.study_name}`, 'ok');
@@ -257,7 +215,7 @@ const studioUX = {
     for (const t of trials.slice(0, 80)) {
       const dfStr = t.downforce_N != null ? `${t.downforce_N.toFixed(1)} N / ${t.drag_N.toFixed(1)} N` : t.state;
       items.push({
-        label: `Inspect Trial #${t.trial_id} (${dfStr})`,
+        label: `Inspect trial #${t.trial_id} (${dfStr})`,
         cat: 'Trial',
         run: () => {
           switchTab('tab-pareto');
@@ -286,7 +244,7 @@ const studioUX = {
     this.cmdkFiltered.slice(0, 20).forEach((item, idx) => {
       const row = document.createElement('div');
       row.className = `cmdk-item${idx === this.cmdkActiveIdx ? ' active' : ''}`;
-      row.innerHTML = `<span>${item.label}</span><span class="cmdk-item-cat">${item.cat}</span>`;
+      row.innerHTML = `<span>${esc(item.label)}</span><span class="cmdk-item-cat">${item.cat}</span>`;
       row.addEventListener('click', () => {
         document.getElementById('cmdk-modal')?.classList.remove('open');
         item.run();
@@ -393,7 +351,7 @@ function exportAeroDesignReport(pareto) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>RapidWing Aero Design Report — ${data.name || 'Study'}</title>
+<title>RapidWing Aero Design Report: ${esc(data.name || 'Study')}</title>
 <style>
   body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; color: #0f172a; margin: 0; padding: 28px 36px; background: #fff; line-height: 1.45; }
   .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 18px; }
@@ -418,7 +376,7 @@ function exportAeroDesignReport(pareto) {
   <div class="header">
     <div>
       <h1>RapidWing Aerodynamic Optimization Report</h1>
-      <div class="sub">Run: <strong>${data.name || 'Study'}</strong> · Generated ${new Date().toLocaleString()} · Feasible: ${feas.length} / ${trials.length} · Pareto Front: ${paretoRows.length} · Lap-Time k = ${k.toFixed(1)}</div>
+      <div class="sub">Run: <strong>${esc(data.name || 'Study')}</strong> · Generated ${new Date().toLocaleString()} · Feasible: ${feas.length} / ${trials.length} · Pareto Front: ${paretoRows.length} · Lap-Time k = ${k.toFixed(1)}</div>
     </div>
     <button class="btn-print" onclick="window.print()">Print / Save PDF</button>
   </div>
@@ -447,7 +405,7 @@ function exportAeroDesignReport(pareto) {
     <thead><tr><th>Trial</th><th class="num">DF (N)</th><th class="num">Drag (N)</th><th class="num">L/D</th><th class="num">J</th><th class="num">Drift %</th><th>Design Parameters</th></tr></thead>
     <tbody>
       ${topRows.map(t => {
-        const ps = Object.entries(t.params || {}).map(([pk, pv]) => `${pk}=${Number(pv).toPrecision(4)}`).join(', ');
+        const ps = Object.entries(t.params || {}).map(([pk, pv]) => `${esc(pk)}=${Number(pv).toPrecision(4)}`).join(', ');
         return `<tr><td><strong>#${t.trial_id}</strong></td><td class="num">${t.downforce_N.toFixed(1)}</td><td class="num">${t.drag_N.toFixed(1)}</td><td class="num">${t.ld.toFixed(2)}</td><td class="num"><strong>${t.j.toFixed(1)}</strong></td><td class="num">${t.downforce_drift_pct != null ? t.downforce_drift_pct.toFixed(2) : '—'}</td><td style="font-family:monospace;font-size:10px;">${ps}</td></tr>`;
       }).join('')}
     </tbody>
@@ -457,7 +415,7 @@ function exportAeroDesignReport(pareto) {
   <table>
     <thead><tr><th>Parameter</th><th class="num">r(Downforce)</th><th class="num">r(Drag)</th><th class="num">r(L/D)</th><th class="num">r(Lap-Time J)</th></tr></thead>
     <tbody>
-      ${corrRows.map(c => `<tr><td style="font-family:monospace;">${c.key}</td><td class="num">${fmtR(c.rDF)}</td><td class="num">${fmtR(c.rDr)}</td><td class="num">${fmtR(c.rLD)}</td><td class="num">${fmtR(c.rJ)}</td></tr>`).join('')}
+      ${corrRows.map(c => `<tr><td style="font-family:monospace;">${esc(c.key)}</td><td class="num">${fmtR(c.rDF)}</td><td class="num">${fmtR(c.rDr)}</td><td class="num">${fmtR(c.rLD)}</td><td class="num">${fmtR(c.rJ)}</td></tr>`).join('')}
     </tbody>
   </table>
 </body>
@@ -478,5 +436,5 @@ function exportAeroDesignReport(pareto) {
     a.click();
     URL.revokeObjectURL(url);
   }
-  if (typeof toast === 'function') toast('Aero Design Report generated', 'ok');
+  if (typeof toast === 'function') toast('Design report opened', 'ok');
 }

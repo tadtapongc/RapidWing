@@ -1,0 +1,79 @@
+{
+  "case_name": "rw26_3elem_opt_candidate",
+  "domain_box": {
+    "max": [
+      2.0,
+      3.3,
+      2.5
+    ],
+    "min": [
+      0.0,
+      -1.6,
+      -5.0
+    ]
+  },
+  "fidelity": "fast",
+  "field_outputs": {
+    "wall_shear_stress": true,
+    "y_plus": true
+  },
+  "flow": {
+    "direction": "-z",
+    "ground_mode": "slip",
+    "velocity": 20.0
+  },
+  "force_refs": {
+    "Aref": 1.0,
+    "CofR": [
+      0.0,
+      0.85,
+      -0.125
+    ],
+    "lRef": 1.0
+  },
+  "layers": {
+    "expansion_ratio": 1.15,
+    "max_stack_m": 0.004125,
+    "n_layers": 4,
+    "y_plus_target": 30
+  },
+  "mesh_params": {
+    "auto_feature_angle": true,
+    "auto_gap": true,
+    "auto_size": true,
+    "base_cell_size": 0.0375,
+    "max_surface_level": 6
+  },
+  "monitor": {
+    "fail_on_divergence": true
+  },
+  "outputs": {
+    "downforce_axis": "-y",
+    "drag_axis": "-z"
+  },
+  "parallel": {
+    "n_procs": 16
+  },
+  "slurm": {
+    "exclude": "cpu-dx360m4-[01-02]",
+    "openfoam_module": [
+      "GCC/11.3.0",
+      "OpenMPI/4.1.4-GCC-11.3.0"
+    ],
+    "openfoam_source": "$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc",
+    "time": "09:00:00"
+  },
+  "snap": {
+    "multiRegionFeatureSnap": true
+  },
+  "solver": {
+    "end_time": 1000,
+    "purge_write": 1,
+    "reconstruct": "none"
+  },
+  "symmetry_plane": 0.0,
+  "turbulence": {
+    "intensity": 0.005,
+    "model": "kOmegaSST"
+  }
+}

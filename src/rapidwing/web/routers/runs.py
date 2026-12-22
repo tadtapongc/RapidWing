@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shlex
 import shutil
 import threading
@@ -19,7 +20,7 @@ from scipy.stats.qmc import Sobol
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import convergence_summary, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import generate_case
-from rapidwing.cfd.runner import LocalRunner, SshSlurmRunner, active_slurm_jobs, sweep_trial_state
+from rapidwing.cfd.runner import LocalRunner, active_slurm_jobs, sweep_trial_state
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.container import ContainerEnv
@@ -33,8 +34,9 @@ from rapidwing.optimize.objectives import (
 from rapidwing.optimize.report import generate_study_report
 from rapidwing.optimize.store import StudyStore, TrialRecord
 from rapidwing.schema import StudyConfig
+from rapidwing.web.remote_code import ensure_remote_code, python_path
 from rapidwing.web.routers.designer import resolve_study_path
-from rapidwing.web.state import AIRFOILS_DIR, RUNS_DIR, studio_state
+from rapidwing.web.state import AIRFOILS_DIR, RUNS_DIR, BackgroundJob, studio_state
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
@@ -65,7 +67,7 @@ class StartOptimizeRequest(BaseModel):
     # "auto" = the best one available where the optimizer runs: BoTorch (natively or in the
     # Apptainer image), then Optuna TPE, then SciPy. See /sampler-check.
     sampler: Literal["auto", "qlognehvi", "optuna", "scipy"] = "auto"
-    mode: Literal["remote_detached", "local_ssh", "local_run"] = "remote_detached"
+    mode: Literal["remote_detached", "local_run"] = "remote_detached"
     verify: bool = True
     multipoint: bool = True
 
@@ -106,6 +108,10 @@ def check_design_space_feasibility(req: FeasibilityCheckRequest) -> dict[str, An
         if len(bounds) == 2 and float(bounds[1]) > float(bounds[0]):
             ds[k] = (float(bounds[0]), float(bounds[1]))
 
+    try:
+        study.check_param_names(ds)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     codec = DesignSpaceCodec(ds)
     n = max(16, min(req.n_samples, 256))
     m_pow = int(math.ceil(math.log2(n)))
@@ -310,16 +316,93 @@ def _load_local_study(run_dir: Path) -> dict[str, Any]:
     return _attach_pareto_summary(sname, "study", trials)
 
 
+def _check_run_name(name: str) -> str:
+    """Return ``name`` if it is a plain folder name, else HTTP 400 (it becomes part of a path)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name):
+        raise HTTPException(status_code=400, detail=f"Invalid run name: {name!r}")
+    return name
+
+
+def _synced_code(ssh: Any) -> str:
+    """Cluster folder with this computer's current code, synced first if anything changed."""
+    try:
+        return ensure_remote_code(ssh, studio_state.remote_workspace)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not sync the code to the cluster: {exc}") from exc
+
+
+def remote_env(ssh: Any) -> str:
+    """Shell prefix that puts the cluster's Python environment and this computer's code to use."""
+    code = _synced_code(ssh)
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    return (
+        f"cd {shlex.quote(root)} && source .venv/bin/activate && "
+        f"export PYTHONPATH={shlex.quote(python_path(code))}"
+    )
+
+
+def _remote_python(ssh: Any) -> str:
+    """Start of a Python script that runs on the cluster; the caller ends it with ``PY``."""
+    return f"{remote_env(ssh)} && python - <<'PY'\n"
+
+
+def _launch_detached(ssh: Any, cli_args: list[str], log_path: str, exit_file: str = "") -> str:
+    """Start the RapidWing CLI on the cluster so that it outlives this connection; return its PID.
+
+    With ``exit_file``, the exit code is written there when it ends.
+    """
+    code = _synced_code(ssh)
+    root = studio_state.remote_rapidwing_root.rstrip("/")
+    # Use a clean heredoc + Python Popen(start_new_session=True, close_fds=True) so:
+    #   1) No shell quoting pitfalls
+    #   2) Works via `python -m rapidwing.cli` even if `.venv/bin/rapidwing` is absent
+    #   3) SSH channel closes immediately after printing PID (no nohup FD hang)
+    launch_cmd = (
+        f"python3 - <<'PY'\n"
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"root = Path(os.path.expanduser({root!r}))\n"
+        f"log_path = Path(os.path.expanduser({log_path!r}))\n"
+        "log_path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "py = next((str(p) for p in (root / '.venv/bin/python', root / '.venv/bin/python3') if p.is_file()), sys.executable)\n"  # noqa: E501 (verbatim remote script)
+        "env = os.environ.copy()\n"
+        "env['PATH'] = str(root / '.venv/bin') + ':' + env.get('PATH', '')\n"
+        f"env['PYTHONPATH'] = {python_path(code)!r}\n"
+        f"argv = [py, '-m', 'rapidwing.cli', *{cli_args!r}]\n"
+        f"exit_file = {exit_file!r}\n"
+        "if exit_file:\n"
+        "    if os.path.exists(exit_file): os.remove(exit_file)\n"
+        "    env['RW_EXIT_FILE'] = exit_file\n"
+        "    argv = ['sh', '-c', '\"$@\"; echo $? > \"$RW_EXIT_FILE\"', 'sh', *argv]\n"
+        "with open(log_path, 'ab') as logf:\n"
+        "    p = subprocess.Popen(argv, cwd=str(root), env=env, "
+        "stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, "
+        "close_fds=True, start_new_session=True)\n"
+        "print(p.pid)\n"
+        "PY\n"
+    )
+    try:
+        rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
+    except Exception as exc:
+        print(f"[RapidWing launch] SSH exception: {exc!r}", flush=True)
+        raise HTTPException(status_code=504, detail=f"SSH launch error: {exc}") from exc
+    if rc != 0:
+        msg = err.strip() or out.strip() or f"exit code {rc}"
+        print(f"[RapidWing launch] Remote launch failed (rc={rc}): {msg}", flush=True)
+        raise HTTPException(status_code=500, detail=f"Failed to launch on the cluster (rc={rc}): {msg}")
+    return out.strip().splitlines()[-1].strip() if out.strip() else "unknown"
+
+
 def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
+    _check_run_name(name)
     if not studio_state.ssh_connected:
         raise HTTPException(status_code=400, detail="Not connected to cluster SSH")
     ssh = studio_state.get_ssh_client()
-    root = studio_state.remote_rapidwing_root.rstrip("/")
-    remote_dir = f"{root}/runs/{name}"
+    remote_dir = f"{studio_state.remote_workspace}/runs/{name}"
 
     if kind == "sweep":
         cmd = (
-            f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+            f"{_remote_python(ssh)}"
             "import json\n"
             "from pathlib import Path\n"
             "from rapidwing.cfd.evaluator import evaluate_trial\n"
@@ -347,7 +430,7 @@ def _load_remote_run(name: str, kind: str) -> dict[str, Any]:
         )
     else:
         cmd = (
-            f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+            f"{_remote_python(ssh)}"
             "import json\n"
             "from pathlib import Path\n"
             "from rapidwing.optimize.store import StudyStore\n"
@@ -393,48 +476,65 @@ def get_run_detail(name: str, kind: str = "study", source: str = "local") -> dic
     raise HTTPException(status_code=404, detail=f"No study.db or sweep_manifest.json in {name}")
 
 
+def _start_cluster_sweep(req: StartSweepRequest, study: StudyConfig, study_path: Path, name: str) -> BackgroundJob:
+    """Generate and submit a sweep on the cluster; it goes on if this Studio closes."""
+    if not studio_state.ssh_connected:
+        raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to launch on HPC")
+    ssh = studio_state.get_ssh_client()
+    out_dir = f"{studio_state.remote_workspace}/runs/{name}"
+    study_json, log_path, exit_file = (f"{out_dir}/{f}" for f in ("study_launched.json", "sweep.log", "sweep.exit"))
+    ssh.upload_text(study_path.read_text(encoding="utf-8"), study_json)
+    pid = _launch_detached(ssh, [
+        "sweep", study_json, "--param", req.param, "--values=" + ",".join(str(float(v)) for v in req.values),
+        *(f"--set={k}={float(v)}" for k, v in req.base_params.items()),
+        "--out", out_dir, "--fidelity", req.fidelity, "--run", "slurm",
+    ], log_path, exit_file)
+
+    job = studio_state.register_job(kind="remote_sweep", study_name=study.study_name, out_dir=out_dir)
+    job.remote_pid, job.remote_log = pid, log_path
+    job.message = f"Generating and submitting {len(req.values)} cases on the cluster (safe to close the Studio)"
+
+    def _watch() -> None:
+        deadline = time.time() + 3600.0
+        while time.time() < deadline:
+            try:
+                rc, out, _ = ssh.run_command(f"cat {shlex.quote(exit_file)}", timeout=15.0)
+                if rc == 0 and out.strip():
+                    if out.strip() == "0":
+                        _, manifest, _ = ssh.run_command(
+                            f"cat {shlex.quote(out_dir + '/sweep_manifest.json')}", timeout=15.0
+                        )
+                        n_jobs = sum(1 for e in json.loads(manifest) if e.get("job_id"))
+                        job.message = f"Submitted {n_jobs} of {len(req.values)} sweep points to SLURM under {out_dir}"
+                        job.status = "completed"
+                    else:
+                        job.message = "The sweep stopped with an error. Some cases may be submitted: see the log."
+                        job.status = "failed"
+                    job.finished_at = time.time()
+                    return
+            except Exception as exc:  # a dropped connection: the sweep goes on, so ask again
+                job.append_log(f"Could not read the sweep's progress: {exc}")
+            time.sleep(4.0)
+        job.message = f"Lost track of this sweep. It may have finished: see {log_path}"
+        job.status = "stopped"
+
+    threading.Thread(target=_watch, daemon=True).start()
+    return job
+
+
 @router.post("/start-sweep")
 def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
-    """Launch a 1D parametric sweep (detached on HPC via SSH, or built/run locally)."""
+    """Launch a 1D parametric sweep on this computer, or generate and submit it on the cluster."""
     study_path = resolve_study_path(req.study_file)
     study = StudyConfig.from_json(study_path)
+    try:
+        study.check_param_names([req.param, *req.base_params])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     safe = _safe_name(req.out_name, "studio_sweep")
 
     if req.target == "remote_hpc":
-        if not studio_state.ssh_connected:
-            raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to launch on HPC")
-        ssh = studio_state.get_ssh_client()
-        root = studio_state.remote_rapidwing_root.rstrip("/")
-        remote_out = f"runs/{safe}"
-        vals_str = ",".join(f"{float(v):g}" for v in req.values)
-        set_flags = " ".join(f"--set {shlex.quote(f'{k}={v}')}" for k, v in req.base_params.items())
-        remote_study = f"studies/{study_path.name}"
-        log_file = f"{remote_out}/studio_sweep.log"
-        cmd = (
-            f"cd {shlex.quote(root)} && mkdir -p {shlex.quote(remote_out)} && "
-            f"source .venv/bin/activate && "
-            f"rapidwing sweep {shlex.quote(remote_study)} "
-            f"--param {shlex.quote(req.param)} --values {shlex.quote(vals_str)} "
-            f"{set_flags} --out {shlex.quote(remote_out)} "
-            f"--build-cases --fidelity {shlex.quote(req.fidelity)} --run slurm "
-            f"> {shlex.quote(log_file)} 2>&1"
-        )
-        job = studio_state.register_job(
-            kind="remote_sweep", study_name=study.study_name, out_dir=f"{root}/{remote_out}"
-        )
-        job.remote_log = f"{root}/{log_file}"
-        job.append_log(f"Submitting remote 1D sweep {req.param}=[{vals_str}] on HPC...")
-        rc, out, err = ssh.run_command(cmd, timeout=90.0)
-        if rc != 0:
-            job.status = "failed"
-            job.message = err.strip() or f"Remote sweep exited {rc}"
-            job.append_log(job.message)
-        else:
-            job.status = "completed"
-            job.message = f"Submitted {len(req.values)} SLURM sweep jobs under {remote_out}"
-            job.append_log(job.message)
-        job.finished_at = time.time()
-        return {"job": job.to_dict()}
+        return {"job": _start_cluster_sweep(req, study, study_path, safe).to_dict()}
 
     out_dir = RUNS_DIR / safe
     job = studio_state.register_job(kind="sweep", study_name=study.study_name, out_dir=str(out_dir))
@@ -443,25 +543,36 @@ def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
             manifest: list[dict[str, Any]] = []
+
+            def _record(entry: dict[str, Any]) -> None:
+                # Written after every point, so a failed sweep still lists the cases it made.
+                manifest.append(entry)
+                (out_dir / "sweep_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
             runner = LocalRunner() if req.target == "local_run" else None
             for idx, val in enumerate(req.values):
                 params = dict(req.base_params)
                 params[req.param] = float(val)
                 tag = f"pt{idx:02d}_{req.param.replace('.', '_')}_{val:g}".replace("-", "m")
                 design = study.build_design(params, name=tag)
-                geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
-                vres = validate_wing_geometry(geom, study.constraints)
                 entry: dict[str, Any] = {
                     "index": idx,
                     "name": tag,
                     "param": req.param,
                     "value": val,
                     "hash": design.content_hash(),
-                    "valid": vres.valid,
                 }
+                try:
+                    geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+                except ValueError as exc:  # one impossible point must not end the sweep
+                    _record({**entry, "valid": False, "error": str(exc)})
+                    job.append_log(f"[{tag}] INVALID: {exc}")
+                    continue
+                vres = validate_wing_geometry(geom, study.constraints)
+                entry["valid"] = vres.valid
                 if not vres.valid:
                     entry["violations"] = [v.message for v in vres.violations]
-                    manifest.append(entry)
+                    _record(entry)
                     continue
                 pt_dir = out_dir / tag
                 stl_paths, _ = export_wing_stls(geom, pt_dir / "stl", verify=True)
@@ -480,9 +591,8 @@ def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
                 if runner is not None:
                     h = runner.submit(case_dir)
                     entry["job_id"] = h.job_id
-                manifest.append(entry)
+                _record(entry)
                 job.append_log(f"[{tag}] Ready at {case_dir}")
-            (out_dir / "sweep_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
             job.status = "completed"
             job.message = f"Built {len(manifest)} local sweep points"
         except Exception as exc:
@@ -499,14 +609,15 @@ def start_sweep(req: StartSweepRequest) -> dict[str, Any]:
 _SAMPLERS = ("auto", "qlognehvi", "optuna", "scipy")
 
 
-def _remote_sampler_check_cmd(root: str, sampler: str) -> str:
+def _remote_sampler_check_cmd(python: str, sampler: str) -> str:
     """Shell command that prints ``describe_sampler`` as JSON on the cluster, as the CLI would see it.
 
+    ``python`` is the prefix from :func:`_remote_python`.
     It runs in the same kind of SSH shell as the detached launch, so ``RAPIDWING_CONTAINER`` and
     ``RAPIDWING_APPTAINER`` come from the user's ``~/.bashrc`` exactly as they will for the study.
     """
     return (
-        f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+        f"{python}"
         "import json\n"
         "from rapidwing.optimize.container import ContainerEnv\n"
         "from rapidwing.optimize.driver import describe_sampler\n"
@@ -521,14 +632,12 @@ def check_sampler(mode: str = "remote_detached", sampler: str = "auto") -> dict[
     if sampler not in _SAMPLERS:
         raise HTTPException(status_code=400, detail=f"Unknown sampler {sampler!r}")
     if mode != "remote_detached":
-        # local_ssh and local_run both run the driver in this Studio process.
         return {"where": "this computer", **describe_sampler(sampler, container=ContainerEnv.resolve())}
     if not studio_state.ssh_connected:
         raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to check the HPC optimizer")
     ssh = studio_state.get_ssh_client()
-    root = studio_state.remote_rapidwing_root.rstrip("/")
     # The first check imports torch and BoTorch inside the image, which can take ~30 s.
-    rc, out, err = ssh.run_command(_remote_sampler_check_cmd(root, sampler), timeout=180.0)
+    rc, out, err = ssh.run_command(_remote_sampler_check_cmd(_remote_python(ssh), sampler), timeout=180.0)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("{")]
     if rc != 0 or not lines:
         detail = (err or out).strip()[-800:]
@@ -538,7 +647,7 @@ def check_sampler(mode: str = "remote_detached", sampler: str = "auto") -> dict[
 
 @router.post("/start-optimize")
 def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
-    """Launch multi-objective optimization (default: detached overnight on HPC, or local SSH/BoTorch)."""
+    """Launch multi-objective optimization (default: detached overnight on HPC, or on this computer)."""
     study_path = resolve_study_path(req.study_file)
     raw_study = json.loads(study_path.read_text(encoding="utf-8"))
     for k, bounds in req.design_space.items():
@@ -549,6 +658,10 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
     raw_study["optimization"]["max_concurrent"] = req.max_concurrent
 
     study = StudyConfig.from_dict(raw_study)
+    try:
+        study.check_design_space()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     safe = _safe_name(req.out_name, "studio_opt")
 
     # Mode B (Default): Detached overnight orchestrator directly on HPC head node via nohup
@@ -556,8 +669,7 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
         if not studio_state.ssh_connected:
             raise HTTPException(status_code=400, detail="Connect to Cluster SSH first to launch detached on HPC")
         ssh = studio_state.get_ssh_client()
-        root = studio_state.remote_rapidwing_root.rstrip("/")
-        remote_out = f"{root}/runs/{safe}"
+        remote_out = f"{studio_state.remote_workspace}/runs/{safe}"
         remote_study_json = f"{remote_out}/study_launched.json"
         remote_log = f"{remote_out}/optimizer.log"
 
@@ -573,10 +685,6 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
         # RAPIDWING_CONTAINER in the remote shell's environment; without it the CLI falls back.
         sampler = req.sampler
 
-        # Use a clean heredoc + Python Popen(start_new_session=True, close_fds=True) so:
-        #   1) No shell quoting pitfalls
-        #   2) Works via `python -m rapidwing.cli` even if `.venv/bin/rapidwing` is absent
-        #   3) SSH channel closes immediately after printing PID (no nohup FD hang)
         cli_args = [
             "optimize",
             remote_study_json,
@@ -590,37 +698,7 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
             str(int(req.n_trials)),
             *extra_flags,
         ]
-        launch_cmd = (
-            f"python3 - <<'PY'\n"
-            "import os, subprocess, sys\n"
-            "from pathlib import Path\n"
-            f"root = Path(os.path.expanduser({root!r}))\n"
-            f"log_path = Path(os.path.expanduser({remote_log!r}))\n"
-            "log_path.parent.mkdir(parents=True, exist_ok=True)\n"
-            "py = next((str(p) for p in (root / '.venv/bin/python', root / '.venv/bin/python3') if p.is_file()), sys.executable)\n"  # noqa: E501 (verbatim remote script)
-            "env = os.environ.copy()\n"
-            "env['PATH'] = str(root / '.venv/bin') + ':' + env.get('PATH', '')\n"
-            "extra_pp = [str(root / 'src'), str(root.parent / 'RapidFOAM' / 'src')]\n"
-            "if env.get('PYTHONPATH'): extra_pp.append(env['PYTHONPATH'])\n"
-            "env['PYTHONPATH'] = ':'.join(extra_pp)\n"
-            f"argv = [py, '-m', 'rapidwing.cli', *{cli_args!r}]\n"
-            "with open(log_path, 'ab') as logf:\n"
-            "    p = subprocess.Popen(argv, cwd=str(root), env=env, "
-            "stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, "
-            "close_fds=True, start_new_session=True)\n"
-            "print(p.pid)\n"
-            "PY\n"
-        )
-        try:
-            rc, out, err = ssh.run_command(launch_cmd, timeout=20.0)
-        except Exception as exc:
-            print(f"[RapidWing start-optimize] SSH exception: {exc!r}", flush=True)
-            raise HTTPException(status_code=504, detail=f"SSH launch error: {exc}") from exc
-        if rc != 0:
-            msg = (err.strip() or out.strip() or f"exit code {rc}")
-            print(f"[RapidWing start-optimize] Remote launch failed (rc={rc}): {msg}", flush=True)
-            raise HTTPException(status_code=500, detail=f"Failed to launch remote optimizer (rc={rc}): {msg}")
-        pid = out.strip().splitlines()[-1].strip() if out.strip() else "unknown"
+        pid = _launch_detached(ssh, cli_args, remote_log)
         job = studio_state.register_job(kind="remote_optimize", study_name=study.study_name, out_dir=remote_out)
         job.remote_pid = pid
         job.remote_log = remote_log
@@ -629,28 +707,20 @@ def start_optimize(req: StartOptimizeRequest) -> dict[str, Any]:
         job.append_log(f"Launched detached optimizer PID={pid} -> {remote_log}")
         return {"job": job.to_dict()}
 
-    # Mode A (Local BoTorch -> SSH SLURM) or Local Run
-    if req.mode == "local_ssh" and not studio_state.ssh_connected:
-        raise HTTPException(status_code=400, detail="Connect to Cluster SSH before starting Local->SSH optimization")
-
     out_dir = RUNS_DIR / safe
+    if any(
+        j.kind == "optimize" and j.status == "running" and j.out_dir == str(out_dir)
+        for j in list(studio_state.jobs.values())
+    ):
+        # study.db allows one writer: a second optimizer would discard the first one's trials.
+        raise HTTPException(status_code=409, detail=f"An optimization is already running in runs/{safe}")
     job = studio_state.register_job(kind="optimize", study_name=study.study_name, out_dir=str(out_dir))
 
     def _worker() -> None:
         try:
-            if req.mode == "local_run":
-                runner = LocalRunner()
-            else:
-                ssh = studio_state.get_ssh_client()
-                remote_root = f"{studio_state.remote_rapidwing_root.rstrip('/')}/runs/{safe}"
-                runner = SshSlurmRunner(
-                    ssh,
-                    remote_cases_root=remote_root,
-                    exclude=study.cfd.slurm.get("exclude"),
-                )
             container = ContainerEnv.resolve()
             with OptimizationDriver(
-                study, out_dir, runner, sampler=req.sampler, poll_interval_s=15.0, container=container
+                study, out_dir, LocalRunner(), sampler=req.sampler, poll_interval_s=15.0, container=container
             ) as drv:
                 job.append_log(
                     f"Starting {study.study_name} (mode={req.mode}, sampler={req.sampler} -> "
@@ -696,7 +766,7 @@ def _collect_local_trial_telemetry(case_path: Path, max_points: int = 250) -> di
     from rapidfoam.postproc.residuals import find_residual_files, read_residuals
 
     drag_idx, drag_sign, df_idx, df_sign, _d_ax, _df_ax = load_axis_config(case_dir=case_path)
-    sym_factor = 2.0 if is_symmetry_case(case_path) else 1.0
+    sym_factor = 2.0 if is_symmetry_case(case_dir=case_path) else 1.0
 
     # 1. Force history
     f_iters: list[float] = []
@@ -796,16 +866,12 @@ def get_trial_telemetry(
     root = studio_state.remote_rapidwing_root.rstrip("/")
     # Self-contained inline script (no fastapi / web extra required on HPC)
     cmd = (
-        f"cd {shlex.quote(root)} && source .venv/bin/activate && python - <<'PY'\n"
+        f"{_remote_python(ssh)}"
         "import json\n"
         "from pathlib import Path\n"
         "from rapidfoam.postproc.forces import find_force_files, is_symmetry_case, load_axis_config, read_forces\n"
         "from rapidfoam.postproc.residuals import find_residual_files, read_residuals\n"
-        "from rapidwing.cfd.evaluator import evaluate_trial\n"
-        "try:\n"
-        "    from rapidwing.cfd.evaluator import convergence_summary\n"
-        "except ImportError:  # cluster checkout older than the Studio\n"
-        "    convergence_summary = None\n"
+        "from rapidwing.cfd.evaluator import convergence_summary, evaluate_trial\n"
         f"p = Path({case_dir!r})\n"
         f"if not p.is_absolute(): p = Path({root!r}) / p\n"
         f"max_pts = {max_pts}\n"
@@ -819,7 +885,7 @@ def get_trial_telemetry(
         "    print(json.dumps({'ok': False, 'error': f'Remote case not found: {p}'}))\n"
         "else:\n"
         "    drag_idx, drag_sign, df_idx, df_sign, _, _ = load_axis_config(case_dir=p)\n"
-        "    sym = 2.0 if is_symmetry_case(p) else 1.0\n"
+        "    sym = 2.0 if is_symmetry_case(case_dir=p) else 1.0\n"
         "    f_iters, f_df, f_drag = [], [], []\n"
         "    ff = find_force_files(p)\n"
         "    if ff:\n"
@@ -846,7 +912,7 @@ def get_trial_telemetry(
         "    ev = evaluate_trial(p)\n"
         "    mesh = {'cell_count': ev.cell_count, 'max_non_ortho': ev.max_non_ortho, 'max_skewness': ev.max_skewness, 'yplus_mean': ev.yplus_mean, 'yplus_max': ev.yplus_max, 'layers': (ev.raw_summary.get('mesh') or {}).get('layers', {})}\n"  # noqa: E501 (verbatim remote script)
         "    logs = sorted(q.name for q in p.glob('log.*') if q.is_file())\n"
-        "    conv = convergence_summary(ev) if convergence_summary else None\n"
+        "    conv = convergence_summary(ev)\n"
         "    print(json.dumps({'ok': True, 'case_dir': str(p), 'source': 'hpc', 'sym_factor': sym, 'forces': {'iterations': f_iters, 'downforce_N': f_df, 'drag_N': f_drag, 'window_start_iter': win_start}, 'residuals': {'iterations': r_iters, 'series': r_series}, 'mesh': mesh, 'convergence': conv, 'available_logs': logs}))\n"  # noqa: E501 (verbatim remote script)
         "PY\n"
     )
@@ -1115,12 +1181,11 @@ def pull_remote_run_to_local(req: PullRemoteRunRequest) -> dict[str, Any]:
     """Download a remote HPC run's study.db or evaluated sweep results into local ``runs/``."""
     if not studio_state.ssh_connected:
         raise HTTPException(status_code=400, detail="Connect to Cluster SSH before pulling HPC runs")
-    safe = _safe_name(req.name, "hpc_run")
+    safe = _safe_name(_check_run_name(req.name), "hpc_run")
     local_dir = RUNS_DIR / safe
     local_dir.mkdir(parents=True, exist_ok=True)
     ssh = studio_state.get_ssh_client()
-    root = studio_state.remote_rapidwing_root.rstrip("/")
-    remote_dir = f"{root}/runs/{req.name}"
+    remote_dir = f"{studio_state.remote_workspace}/runs/{req.name}"
 
     if req.kind == "study":
         remote_db = f"{remote_dir}/study.db"
@@ -1234,8 +1299,11 @@ def compare_candidates(req: CompareRequest) -> dict[str, Any]:
         else:
             c_study = base_study
         params = {str(k): float(v) for k, v in (cand.get("params") or {}).items()}
-        design = c_study.build_design(params, name=str(cand.get("label", "cand")))
-        geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+        try:
+            design = c_study.build_design(params, name=str(cand.get("label", "cand")))
+            geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"{cand.get('label', 'cand')}: {exc}") from exc
         st = geom.stations[0]
         df = cand.get("downforce_N")
         dr = cand.get("drag_N")

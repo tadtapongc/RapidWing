@@ -576,7 +576,7 @@ class CfdSetupController {
     const np = cfd.n_procs ?? 16;
     const bc = (cfd.base_cell_size === 'auto' || cfd.base_cell_size == null) ? 'auto cell' : `${cfd.base_cell_size}m`;
     const dm = (cfd.domain_box && typeof cfd.domain_box === 'object') ? 'custom domain' : (cfd.domain_mode === 'stl' ? 'auto(STL)' : 'auto(rules)');
-    el.textContent = `CFD: ${fid} · ${vel} m/s · ${gm} · ${np} cores · ${bc} · ${dm}`;
+    el.textContent = `CFD: ${fid} mesh · ${vel} m/s · ${gm} · ${np} cores · ${bc} · ${dm}`;
   }
 
   /** Forget the plan and 3D model of the study being left (see switchStudy in app.js). */
@@ -641,7 +641,7 @@ class CfdSetupController {
       if (gen !== this.state.studyGen) return;
       const alerts = document.getElementById('cfd-plan-alerts');
       if (alerts) {
-        alerts.innerHTML = `<div class="cfd-alert-line err">✗ Plan preview error: ${err.message}</div>`;
+        alerts.innerHTML = `<div class="cfd-alert-line err">Could not compute the mesh plan: ${esc(err.message)}</div>`;
       }
     }
   }
@@ -659,8 +659,8 @@ class CfdSetupController {
     setTxt('cfd-kpi-blockcells', bc.length === 3 ? `${totalM} (${bc.join('×')})` : totalM);
 
     const stackMm = typeof lr.stack === 'number' ? `${(lr.stack * 1000).toFixed(2)} mm` : '--';
-    const clampedTag = lr.gap_clamped ? ' [gap-cap]' : '';
-    setTxt('cfd-kpi-stack', `${plan.layers?.n_layers ?? '?'}L · ${stackMm}${clampedTag}`);
+    const clampedTag = lr.gap_clamped ? ' (limited by gap)' : '';
+    setTxt('cfd-kpi-stack', `${plan.layers?.n_layers ?? '?'} layers · ${stackMm}${clampedTag}`);
 
     const yp = typeof lr.y_plus_effective === 'number' ? lr.y_plus_effective.toFixed(1) : '--';
     const ypTgt = plan.layers?.y_plus_target ? ` / ${plan.layers.y_plus_target}` : '';
@@ -670,29 +670,29 @@ class CfdSetupController {
       const dx = (db.max[0] - db.min[0]).toFixed(2);
       const dy = (db.max[1] - db.min[1]).toFixed(2);
       const dz = (db.max[2] - db.min[2]).toFixed(2);
-      setTxt('cfd-domain-dims-badge', `Domain: ${dx} × ${dy} × ${dz} m  |  Y: [${db.min[1]}, ${db.max[1]}]  Z: [${db.min[2]}, ${db.max[2]}]`);
+      setTxt('cfd-domain-dims-badge', `Domain ${dx} × ${dy} × ${dz} m · Y ${db.min[1]} to ${db.max[1]} · Z ${db.min[2]} to ${db.max[2]}`);
     }
 
     const alerts = document.getElementById('cfd-plan-alerts');
     if (alerts) {
       const lines = [];
       for (const e of (plan.errors || [])) {
-        lines.push(`<div class="cfd-alert-line err">✗ ${e}</div>`);
+        lines.push(`<div class="cfd-alert-line err">${esc(e)}</div>`);
       }
       if (lr.gap_clamped) {
-        lines.push(`<div class="cfd-alert-line ok">✓ Gap-safe prism clamp active (stack ≤ ${(lr.max_stack_m * 1000).toFixed(2)} mm)</div>`);
+        lines.push(`<div class="cfd-alert-line ok">Prism layers are limited to ${(lr.max_stack_m * 1000).toFixed(2)} mm so they fit the slot gaps.</div>`);
       }
       if (mp.refinement_regions?.length) {
         const nw = mp.refinement_regions.find(r => r.name === 'nearWakeBox');
         if (nw) {
-          lines.push(`<div class="cfd-alert-line ok">✓ nearWakeBox Y:[${nw.min[1]}, ${nw.max[1]}] Z:[${nw.min[2]}, ${nw.max[2]}] · solver ${plan.solver?.end_time ?? 'auto'} iters</div>`);
+          lines.push(`<div class="cfd-alert-line ok">Near-wake box Y ${nw.min[1]} to ${nw.max[1]}, Z ${nw.min[2]} to ${nw.max[2]}. The solver runs up to ${plan.solver?.end_time ?? 'the preset number of'} iterations.</div>`);
         }
       }
       for (const w of (plan.warnings || [])) {
-        lines.push(`<div class="cfd-alert-line warn">⚠ ${w}</div>`);
+        lines.push(`<div class="cfd-alert-line warn">${esc(w)}</div>`);
       }
       if (!lines.length) {
-        lines.push('<div class="cfd-alert-line ok">✓ RapidFOAM config valid — ready to build or submit</div>');
+        lines.push('<div class="cfd-alert-line ok">The configuration is valid and ready to generate or run.</div>');
       }
       alerts.innerHTML = lines.join('');
     }
@@ -710,7 +710,7 @@ class CfdSetupController {
       const tr = document.createElement('tr');
       const slOv = Array.isArray(ov.surface_level) ? ov.surface_level : null;
       tr.innerHTML = `
-        <td class="mono" style="font-weight:600;">${row.name}${row.overridden ? ' <span style="color:var(--accent-cyan);">*</span>' : ''}</td>
+        <td>${esc(row.name)}${row.overridden ? ' <span title="Overridden">*</span>' : ''}</td>
         <td><input type="number" min="1" max="8" step="1" data-ps="lo" value="${slOv ? slOv[0] : ''}" placeholder="${row.surface_level[0]}"></td>
         <td><input type="number" min="1" max="9" step="1" data-ps="hi" value="${slOv ? slOv[1] : ''}" placeholder="${row.surface_level[1]}"></td>
         <td><input type="number" min="1" max="9" step="1" data-ps="edge" value="${ov.edge_level ?? ''}" placeholder="${row.edge_level}"></td>
@@ -749,11 +749,11 @@ class CfdSetupController {
   async runSingleCase(submitHpc) {
     if (!this.state.draftConfig) return;
     if (submitHpc && !this.state.sshConnected) {
-      toast('Connect to Cluster SSH first to submit on HPC', 'err');
+      toast('Connect to the cluster first', 'err');
       return;
     }
     const outName = document.getElementById('cfd-single-case-name')?.value?.trim() || 'studio_single';
-    toast(submitHpc ? `Building & submitting ${outName} to HPC…` : `Generating OpenFOAM case ${outName}…`);
+    toast(submitHpc ? `Generating & submitting ${outName} on the cluster…` : `Generating OpenFOAM case ${outName}…`);
     try {
       const res = await api('/api/cfd/run-single', {
         method: 'POST',
@@ -780,7 +780,7 @@ class CfdSetupController {
   async runGridStudy(submitHpc) {
     if (!this.state.draftConfig) return;
     if (submitHpc && !this.state.sshConnected) {
-      toast('Connect to Cluster SSH first to submit Grid Study on HPC', 'err');
+      toast('Connect to the cluster first', 'err');
       return;
     }
     const outName = document.getElementById('cfd-grid-name')?.value?.trim() || 'rw26_grid_study';
@@ -791,7 +791,7 @@ class CfdSetupController {
       .filter(n => Number.isFinite(n) && n >= 5);
     const coRefine = document.getElementById('cfd-grid-corefine')?.value === 'true';
 
-    toast(submitHpc ? `Generating & submitting ${rawLevels.length} grid-study jobs…` : `Generating ${rawLevels.length} grid-study cases…`);
+    toast(submitHpc ? `Generating & submitting ${rawLevels.length} grid-study cases on the cluster…` : `Generating ${rawLevels.length} grid-study cases…`);
     try {
       const res = await api('/api/cfd/grid-study', {
         method: 'POST',

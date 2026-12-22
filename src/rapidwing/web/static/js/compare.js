@@ -2,13 +2,13 @@
  * Tab 4: Side-by-Side Candidate 2D Overlay & Aerodynamic Delta Table.
  */
 
-const COMPARE_COLORS = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24'];
+const COMPARE_COLORS = SERIES_COLORS.slice(0, 4);
 
 function renderCompareOverlaySVG(svgEl, compareData) {
   const W = 900, H = 540, pad = 54;
   const cands = (compareData && compareData.candidates) || [];
   if (!cands.length) {
-    svgEl.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#64748b" font-family="Inter, sans-serif" font-size="14">Add 2–4 trials from Pareto Explorer or Wing Designer to overlay geometries</text>`;
+    svgEl.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="${themeColor('--text-tertiary')}" font-family="Inter, sans-serif" font-size="13">Add 2–4 trials from Pareto & sweeps or Wing designer to overlay them</text>`;
     return;
   }
 
@@ -25,7 +25,7 @@ function renderCompareOverlaySVG(svgEl, compareData) {
   const parts = [];
   // Rules box
   const rx = sx(rb.max[2]), ry = sy(rb.max[1]);
-  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${(sx(rb.min[2])-rx).toFixed(1)}" height="${(sy(rb.min[1])-ry).toFixed(1)}" fill="none" stroke="#f59e0b" stroke-dasharray="6,4" stroke-width="1.3"/>`);
+  parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${(sx(rb.min[2])-rx).toFixed(1)}" height="${(sy(rb.min[1])-ry).toFixed(1)}" fill="none" stroke="${themeColor('--text-tertiary')}" stroke-dasharray="6,4" stroke-width="1.3"/>`);
 
   cands.forEach((cand, idx) => {
     const col = COMPARE_COLORS[idx % COMPARE_COLORS.length];
@@ -36,7 +36,7 @@ function renderCompareOverlaySVG(svgEl, compareData) {
     // Legend entry top-left
     const ly = 28 + idx * 20;
     parts.push(`<rect x="20" y="${ly - 10}" width="12" height="12" rx="2" fill="${col}"/>`);
-    parts.push(`<text x="38" y="${ly}" fill="#f8fafc" font-family="JetBrains Mono, monospace" font-size="11">${cand.label}</text>`);
+    parts.push(`<text x="38" y="${ly}" fill="${themeColor('--text-primary')}" font-family="Inter, sans-serif" font-size="11">${esc(cand.label)}</text>`);
   });
 
   svgEl.innerHTML = parts.join('\n');
@@ -45,7 +45,7 @@ function renderCompareOverlaySVG(svgEl, compareData) {
 function renderCompareTable(containerEl, compareData, onDownloadCandidate, onPinCandidate = null) {
   const cands = (compareData && compareData.candidates) || [];
   if (!cands.length) {
-    containerEl.innerHTML = `<p class="muted">Add 1–4 designs from <strong>Runs Archive</strong>, <strong>Pareto &amp; Sweeps</strong>, <strong>Pinned Baselines</strong>, or <strong>Wing Designer</strong> to overlay and compare.</p>`;
+    containerEl.innerHTML = `<p class="muted">Add 1–4 designs from Runs archive, Pareto &amp; sweeps, Pinned baselines or Wing designer to overlay and compare them.</p>`;
     return;
   }
 
@@ -63,28 +63,28 @@ function renderCompareTable(containerEl, compareData, onDownloadCandidate, onPin
   let html = `<table class="data-table"><thead><tr><th>Metric</th>`;
   cands.forEach((c, i) => {
     const col = COMPARE_COLORS[i % COMPARE_COLORS.length];
-    html += `<th style="color:${col};">${c.label}</th>`;
+    html += `<th><span class="stl-chip-dot" style="display:inline-block; margin-right:6px; background:${col};"></span>${esc(c.label)}</th>`;
   });
   html += `</tr></thead><tbody>`;
 
   const rows = [
     ['Downforce (N)', c => `${fmt(c.downforce_N, 1)}${c !== base ? delta(c.downforce_N, base.downforce_N, 1) : ''}`],
     ['Drag (N)', c => `${fmt(c.drag_N, 1)}${c !== base ? delta(c.drag_N, base.drag_N, 1) : ''}`],
-    ['L/D Ratio', c => `${fmt(c.ld_ratio, 2)}${c !== base ? delta(c.ld_ratio, base.ld_ratio, 2) : ''}`],
-    ['Lap-Time J', c => `${fmt(c.lap_time_J, 1)}${c !== base ? delta(c.lap_time_J, base.lap_time_J, 1) : ''}`],
+    ['L/D ratio', c => `${fmt(c.ld_ratio, 2)}${c !== base ? delta(c.ld_ratio, base.ld_ratio, 2) : ''}`],
+    ['Lap-time J', c => `${fmt(c.lap_time_J, 1)}${c !== base ? delta(c.lap_time_J, base.lap_time_J, 1) : ''}`],
     ['CoP z (m)', c => fmt(c.cop_z, 3)],
   ];
   for (const [label, fn] of rows) {
     html += `<tr><td><strong>${label}</strong></td>${cands.map(c => `<td>${fn(c)}</td>`).join('')}</tr>`;
   }
   for (const pk of allParamKeys) {
-    html += `<tr><td class="muted">${pk}</td>${cands.map(c => `<td>${fmt(c.params[pk], 4)}</td>`).join('')}</tr>`;
+    html += `<tr><td class="muted">${esc(pk)}</td>${cands.map(c => `<td>${fmt(c.params[pk], 4)}</td>`).join('')}</tr>`;
   }
   html += `<tr><td><strong>Actions</strong></td>${cands.map((_, i) => `
     <td>
       <div class="toolbar-row" style="gap:4px;">
-        <button class="btn btn-xs btn-primary btn-dl-cand" data-idx="${i}">CAD .zip</button>
-        ${onPinCandidate ? `<button class="btn btn-xs btn-pin-cand" data-idx="${i}" title="Pin as permanent baseline bookmark">★ Pin</button>` : ''}
+        <button class="btn btn-xs btn-dl-cand" data-idx="${i}">Download CAD</button>
+        ${onPinCandidate ? `<button class="btn btn-xs btn-pin-cand" data-idx="${i}" title="Pin as permanent baseline bookmark">Pin</button>` : ''}
       </div>
     </td>`).join('')}</tr>`;
   html += `</tbody></table>`;

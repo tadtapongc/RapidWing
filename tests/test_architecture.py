@@ -1,4 +1,4 @@
-"""Architecture boundary tests: enforce the import rules in CLAUDE.md with the ``ast`` import graph.
+"""Architecture boundary tests: enforce the import rules in AGENTS.md with the ``ast`` import graph.
 
 Modelled on RapidFOAM's ``tests/test_architecture.py``. Rules:
 

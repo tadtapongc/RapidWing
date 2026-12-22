@@ -7,7 +7,6 @@ import json
 import tempfile
 import time
 import zipfile
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,16 +22,12 @@ from rapidwing.cad.stl_builder import (
     export_combined_stl,
     export_wing_stls,
 )
+from rapidwing.cfd.launch import resolve_design
 from rapidwing.cfd.rapidfoam_adapter import generate_case, resolve_study_domain_box
 from rapidwing.geometry.airfoil import build_airfoil_curve, list_airfoils
 from rapidwing.geometry.constraints import validate_wing_geometry
-from rapidwing.geometry.multipoint import (
-    apply_braking_dive,
-    apply_drs_open,
-    drs_open_constraints,
-)
 from rapidwing.geometry.wing import build_wing_geometry
-from rapidwing.schema import AirfoilSpec, ElementSpec, StudyConfig, WingDesign
+from rapidwing.schema import AirfoilSpec, StudyConfig, WingDesign, WingGeometry
 from rapidwing.web.state import AIRFOILS_DIR, RUNS_DIR, STUDIES_DIR
 
 router = APIRouter(prefix="/api", tags=["designer"])
@@ -139,27 +134,26 @@ def _build_design_from_request(req: DesignPreviewRequest) -> tuple[StudyConfig, 
             raise HTTPException(status_code=400, detail=f"Invalid wing configuration: {exc}") from exc
     else:
         study = StudyConfig.from_json(resolve_study_path(req.study_file))
-    design = study.build_design(req.params, name=f"{study.study_name}_preview")
-
-    if req.airfoil_overrides:
-        new_elems: list[ElementSpec] = []
-        for elem in design.elements:
-            ov = req.airfoil_overrides.get(elem.name)
-            if ov is not None:
-                af = AirfoilSpec.from_value(ov, te_thickness_mm=elem.te_thickness_mm)
-                new_elems.append(replace(elem, airfoil=af))
-            else:
-                new_elems.append(elem)
-        design = replace(design, elements=tuple(new_elems))
-
-    constraints = study.constraints
-    if req.attitude == "drs_open":
-        design = apply_drs_open(design, open_aoa_deg=req.drs_open_aoa_deg)
-        constraints = drs_open_constraints(constraints)
-    elif req.attitude == "braking_dive":
-        design = apply_braking_dive(design, dive_mm=req.dive_mm, pitch_deg=req.dive_pitch_deg)
-
+    try:
+        design, constraints = resolve_design(study, **design_options(req))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return study, design, constraints
+
+
+def design_options(req: DesignPreviewRequest) -> dict[str, Any]:
+    """The request's arguments for ``resolve_design``, also sent to the cluster."""
+    return req.model_dump(include={
+        "params", "airfoil_overrides", "attitude", "drs_open_aoa_deg", "dive_mm", "dive_pitch_deg",
+    })
+
+
+def _build_geometry_or_400(design: WingDesign) -> WingGeometry:
+    """Build the wing, reporting impossible geometry (e.g. an unreachable slot gap) as HTTP 400."""
+    try:
+        return build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Geometry build failed: {exc}") from exc
 
 
 @router.get("/studies")
@@ -196,6 +190,7 @@ def validate_study_json(req: StudyJsonRequest) -> dict[str, Any]:
     parsed, study = _parse_and_validate_study_json(req.raw_json)
     formatted = json.dumps(parsed, indent=2) + "\n"
     try:
+        study.check_design_space()
         design = study.build_design()
         geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
         vres = validate_wing_geometry(geom, study.constraints)
@@ -273,8 +268,7 @@ def sync_study_to_hpc(req: StudySyncHpcRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Local study not found: {fname}")
 
     ssh = studio_state.get_ssh_client()
-    root = studio_state.remote_rapidwing_root.rstrip("/")
-    remote_studies = f"{root}/studies"
+    remote_studies = f"{studio_state.remote_workspace}/studies"
     remote_path = f"{remote_studies}/{fname}"
     ssh.ensure_remote_dir(remote_studies)
     ssh.upload_file(local_path, remote_path)
@@ -478,7 +472,7 @@ def preview_stl_bundle(req: DesignPreviewRequest) -> dict[str, Any]:
 def build_rapidfoam_case_endpoint(req: ExportCaseRequest) -> dict[str, Any]:
     """Export watertight STLs and generate a ready-to-run RapidFOAM case under ``runs/``."""
     study, design, constraints = _build_design_from_request(req)
-    geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+    geom = _build_geometry_or_400(design)
     vres = validate_wing_geometry(geom, constraints)
     if not vres.valid:
         raise HTTPException(status_code=400, detail=f"Validation failed: {vres.summary}")
@@ -519,7 +513,7 @@ def build_rapidfoam_case_endpoint(req: ExportCaseRequest) -> dict[str, Any]:
 def download_design_zip(req: DesignPreviewRequest) -> Response:
     """Download a manufacturing/scrutineering .zip (watertight STLs, design.json, optional .step)."""
     study, design, constraints = _build_design_from_request(req)
-    geom = build_wing_geometry(design, airfoil_dir=AIRFOILS_DIR)
+    geom = _build_geometry_or_400(design)
     vres = validate_wing_geometry(geom, constraints)
     meshes = build_wing_meshes(geom, verify=True)
 

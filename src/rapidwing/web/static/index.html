@@ -7,19 +7,18 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 
   <!-- Three.js for 3D STL Visualization -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+  <script src="vendor/three.min.js"></script>
+  <script src="vendor/OrbitControls.js"></script>
+  <script src="vendor/STLLoader.js"></script>
 
   <!-- Chart.js for Pareto & Sweep Telemetry -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
 </head>
-<body class="dark-theme">
-  <!-- Top Navigation Bar (mirrors RapidFOAM Studio) -->
+<body>
   <header class="navbar">
     <div class="nav-brand">
       <div class="brand-mark" aria-hidden="true">
@@ -33,54 +32,33 @@
     </div>
 
     <nav class="nav-tabs" role="tablist">
-      <button class="nav-tab active" data-tab="tab-designer" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-        <span>Wing Designer</span>
-      </button>
-      <button class="nav-tab" data-tab="tab-cfd" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
-        <span>CFD Setup</span>
-      </button>
-      <button class="nav-tab" data-tab="tab-launcher" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
-        <span>Optimization</span>
-      </button>
-      <button class="nav-tab" data-tab="tab-pareto" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-        <span>Pareto &amp; Sweeps</span>
-      </button>
-      <button class="nav-tab" data-tab="tab-compare" role="tab">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        <span>Archive &amp; Compare</span>
-      </button>
+      <button class="nav-tab active" data-tab="tab-designer" role="tab">Wing designer</button>
+      <button class="nav-tab" data-tab="tab-cfd" role="tab">CFD setup</button>
+      <button class="nav-tab" data-tab="tab-launcher" role="tab">Optimization</button>
+      <button class="nav-tab" data-tab="tab-cluster" role="tab">Cluster &amp; jobs</button>
+      <button class="nav-tab" data-tab="tab-pareto" role="tab">Pareto &amp; sweeps</button>
+      <button class="nav-tab" data-tab="tab-compare" role="tab">Archive &amp; compare</button>
     </nav>
 
     <div class="nav-actions">
-      <button class="nav-hpc-ticker" id="nav-hpc-ticker" title="Active optimization run on HPC — click to inspect">
+      <button class="nav-hpc-ticker" id="nav-hpc-ticker" title="Active optimization run on the cluster. Click to inspect">
         <span class="pulse-dot"></span>
         <span id="nav-hpc-ticker-text"></span>
       </button>
-      <button class="btn-cmdk" id="btn-open-cmdk" title="Quick Command Palette (Ctrl+K)">
+      <button class="btn-cmdk" id="btn-open-cmdk" title="Command palette (Ctrl+K)" aria-label="Command palette">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <kbd>^K</kbd>
+        <kbd>Ctrl K</kbd>
       </button>
-      <button class="btn-theme-toggle" id="btn-theme-toggle" title="Toggle Dark / Light Report Theme" aria-label="Toggle theme">
-        <svg id="icon-theme-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-        <svg id="icon-theme-moon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-      </button>
-      <div class="cluster-badge" id="cluster-badge" title="HPC Cluster SSH Status">
+      <button class="conn-control" id="btn-open-ssh" title="Not connected to the cluster">
         <span class="status-dot disconnected" id="cluster-dot"></span>
         <span id="cluster-label">Disconnected</span>
-      </div>
-      <button class="btn btn-secondary btn-sm" id="btn-open-ssh">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span>Cluster SSH</span>
+        <span class="conn-action">Connect</span>
       </button>
     </div>
   </header>
 
   <main class="main-container">
-    <!-- ==================== TAB 1: WING DESIGNER ==================== -->
+    <!-- ==================== WING DESIGNER ==================== -->
     <section class="tab-pane active" id="tab-designer">
       <div class="split-layout has-resizer" id="split-designer">
         <!-- Left: 2D SVG + 3D Three.js Viewport -->
@@ -94,30 +72,29 @@
               </div>
               <div class="seg-group" id="attitude-group">
                 <button class="seg-btn active" data-attitude="nominal">Nominal</button>
-                <button class="seg-btn" data-attitude="drs_open" title="Pivot upper flap open to 6° low-drag attitude">DRS Open</button>
-                <button class="seg-btn" data-attitude="braking_dive" title="-10 mm ride height and +1° nose-down braking pitch">Braking Dive</button>
+                <button class="seg-btn" data-attitude="drs_open" title="Pivot upper flap open to 6° low-drag attitude">DRS open</button>
+                <button class="seg-btn" data-attitude="braking_dive" title="-10 mm ride height and +1° nose-down braking pitch">Braking dive</button>
               </div>
             </div>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
-              <select id="designer-station-select" style="display:none; padding:3px 8px; font-size:11px; height:26px; max-width:165px;"></select>
+              <select id="designer-station-select" style="display:none; max-width:165px;"></select>
               <button class="btn btn-ghost btn-xs" id="btn-reset-view" title="Reset 2D pan/zoom or 3D camera">Reset</button>
-              <button class="btn btn-secondary btn-xs" id="btn-toggle-expand" title="Maximize viewport">Expand</button>
-              <button class="btn btn-secondary btn-xs btn-restore-inspector" data-restore-split="split-designer" title="Show Wing Builder Inspector">Show Builder</button>
+              <button class="btn btn-xs" id="btn-toggle-expand" title="Maximize viewport">Expand</button>
+              <button class="btn btn-xs btn-restore-inspector" data-restore-split="split-designer" title="Show Wing Builder Inspector">Show builder</button>
             </div>
           </div>
 
           <div class="viewport-stage">
-            <!-- Glassmorphic Floating Overlay Controls -->
             <div class="viewer-overlay-tools">
               <!-- 2D Zoom/Pan Hint -->
               <div class="glass-pill" id="tools-2d-left">
-                <span class="muted" style="font-size:10.5px; padding:0 5px;">Scroll to Zoom · Drag to Pan · Double-Click Reset</span>
+                <span class="muted" >Scroll to zoom · drag to pan · double-click to reset</span>
               </div>
 
-              <!-- 3D Visibility Checkboxes (matching RapidFOAM viewer) -->
+              <!-- 3D Visibility Checkboxes -->
               <div class="glass-pill" id="tools-3d-left" style="display:none;">
                 <label><input type="checkbox" id="chk-3d-axes" checked> Axes</label>
-                <label><input type="checkbox" id="chk-3d-rules" checked> Rules Box</label>
+                <label><input type="checkbox" id="chk-3d-rules" checked> Rules box</label>
                 <label><input type="checkbox" id="chk-3d-domain"> Domain</label>
                 <label><input type="checkbox" id="chk-3d-ground" checked> Ground</label>
                 <label><input type="checkbox" id="chk-3d-flow" checked> Flow</label>
@@ -145,14 +122,13 @@
               <span class="axis-item axis-z"><span class="axis-dot"></span>+Z</span>
             </div>
 
-            <!-- Bottom Timing & Hash Pill -->
-            <div class="viewer-bottom-info">
-              <span class="badge badge-info" id="designer-timing-badge">-- ms</span>
-              <span class="badge badge-info" id="designer-hash-badge">#--------</span>
+            <div class="viewport-badge-bottom">
+              <span id="designer-timing-badge">-- ms</span>
+              <span id="designer-hash-badge" title="Design hash">#--------</span>
             </div>
           </div>
 
-          <!-- Interactive STL Part Chip Manager (matches RapidFOAM) -->
+          <!-- Interactive STL Part Chip Manager -->
           <div class="stl-manager" id="part-chips-bar" style="display:none;">
             <div class="stl-chip-list" id="part-chip-list"></div>
           </div>
@@ -160,8 +136,8 @@
           <!-- Instant Rules Gate Bar -->
           <div class="rules-bar">
             <div class="toolbar-row">
-              <span class="badge badge-valid" id="rules-status-badge">VALID</span>
-              <span class="muted mono" id="rules-metrics-text">Min gap: -- mm | Min clearance: -- mm</span>
+              <span class="badge" id="rules-status-badge">Loading…</span>
+              <span class="muted num" id="rules-metrics-text"></span>
             </div>
             <div class="toolbar-row" id="rules-violations-box"></div>
           </div>
@@ -173,13 +149,12 @@
         <div class="panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
             <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0;">
-              <h3>Wing Builder</h3>
+              <h3>Wing builder</h3>
               <span class="unsaved-pill" id="unsaved-pill" title="You have unsaved edits to this wing">Unsaved</span>
             </div>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
-              <select id="study-preset-select" style="max-width:195px; padding:4px 8px; font-size:11px;"></select>
-              <button class="btn btn-primary btn-xs" id="btn-quick-save-study" title="Save current wing configuration to active study file">Save</button>
-              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor" title="Toggle Realtime Study JSON Drawer">JSON</button>
+              <select id="study-preset-select" style="max-width:220px;"></select>
+              <button class="btn btn-xs" id="btn-open-json-editor" title="Toggle Realtime Study JSON Drawer">JSON code</button>
               <button class="btn btn-ghost btn-xs" data-collapse-split="split-designer" title="Collapse Inspector Panel">&raquo;</button>
             </div>
           </div>
@@ -197,11 +172,11 @@
             <!-- SUB-TAB 1: ELEMENTS (Mainplane + Flaps + Gurney) -->
             <div class="builder-pane active" id="bpane-elements">
               <div class="toolbar-row" style="justify-content:space-between;">
-                <span class="muted" id="elements-summary-label">Standard aero: Chord (mm), AoA (°), Gap &amp; Overlap (mm)</span>
+                <span class="muted" id="elements-summary-label">Standard aero: chord (mm), AoA (°), gap &amp; overlap (mm)</span>
                 <div class="toolbar-row">
                   <label class="btn btn-xs" for="upload-airfoil-input" title="Upload custom Selig/Lednicer .dat airfoil">+ Airfoil .dat</label>
                   <input type="file" id="upload-airfoil-input" accept=".dat,.txt" style="display:none;">
-                  <button class="btn btn-primary btn-xs" id="btn-add-element">+ Add Flap</button>
+                  <button class="btn btn-xs" id="btn-add-element">+ Add flap</button>
                 </div>
               </div>
 
@@ -210,8 +185,8 @@
               <!-- Trailing-Edge Gurney Flap Card -->
               <div class="card">
                 <h4>
-                  <span>Trailing-Edge Gurney Flap</span>
-                  <span class="muted mono" id="gurney-status-label">Off (0 mm)</span>
+                  <span>Trailing-edge Gurney flap</span>
+                  <span class="muted" id="gurney-status-label">Off (0 mm)</span>
                 </h4>
                 <div class="param-slider-row">
                   <span class="param-label">Height</span>
@@ -219,60 +194,60 @@
                   <input type="number" class="slider-num" id="wb-gurney-height-num" min="0" max="25" step="0.5" value="0">
                   <span class="param-unit">mm</span>
                 </div>
-                <div class="mini-grid-2" style="margin-top:6px;">
+                <div class="mini-grid-2" style="margin-top:12px;">
                   <div class="form-field">
-                    <label>Gurney Thickness (mm)</label>
+                    <label>Gurney thickness (mm)</label>
                     <input type="number" id="wb-gurney-thick" min="0.5" max="6" step="0.1" value="1.5">
                   </div>
                   <div class="form-field">
-                    <label>Min Active Height (mm)</label>
+                    <label>Min active height (mm)</label>
                     <input type="number" id="wb-gurney-min" min="1" max="10" step="0.5" value="3.0">
                   </div>
                 </div>
-                <p class="field-hint">Below Min Active Height, Gurney snaps to Off (0 mm) so CFD mesh stays clean.</p>
+                <p class="field-hint">Below the minimum active height the Gurney is off (0 mm), so the CFD mesh stays clean.</p>
               </div>
             </div>
 
             <!-- SUB-TAB 2: SPAN, PLACEMENT & 3D STATIONS -->
             <div class="builder-pane" id="bpane-span">
               <div class="card">
-                <h4>Wing Type, Span &amp; Placement</h4>
+                <h4>Wing type, span &amp; placement</h4>
                 <div class="form-grid">
                   <div class="form-field">
-                    <label>Wing Type</label>
+                    <label>Wing type</label>
                     <select id="wb-wing-type">
-                      <option value="rear">Rear Wing (free-air)</option>
-                      <option value="front">Front Wing (ground-effect)</option>
+                      <option value="rear">Rear wing (free-air)</option>
+                      <option value="front">Front wing (ground-effect)</option>
                     </select>
                   </div>
                   <div class="form-field">
-                    <label>Placement Mode</label>
+                    <label>Placement mode</label>
                     <select id="wb-anchor-mode">
-                      <option value="auto_pack">Auto-Pack inside Rules Box</option>
-                      <option value="ride_height">Ride Height above Ground</option>
-                      <option value="fixed">Fixed Mainplane LE (Z, Y)</option>
+                      <option value="auto_pack">Auto-pack inside rules box</option>
+                      <option value="ride_height">Ride height above ground</option>
+                      <option value="fixed">Fixed mainplane LE (Z, Y)</option>
                     </select>
                   </div>
                 </div>
-                <div class="mini-grid-2" style="margin-top:6px;">
+                <div class="mini-grid-2" style="margin-top:12px;">
                   <div class="form-field">
-                    <label>Full Wing Span (mm)</label>
+                    <label>Full wing span (mm)</label>
                     <input type="number" id="wb-full-span" min="200" max="2000" step="10" value="960">
                   </div>
                   <div class="form-field">
-                    <label>Half-Span (CFD Sym, mm)</label>
+                    <label>Half-span (CFD sym, mm)</label>
                     <input type="number" id="wb-half-span" min="100" max="1000" step="5" value="480">
                   </div>
                 </div>
-                <div id="wb-ride-height-group" style="margin-top:6px; display:none;">
+                <div id="wb-ride-height-group" style="margin-top:12px; display:none;">
                   <div class="param-slider-row">
-                    <span class="param-label">Ride Height</span>
+                    <span class="param-label">Ride height</span>
                     <input type="range" id="wb-ride-height-slider" min="15" max="150" step="1" value="35">
                     <input type="number" class="slider-num" id="wb-ride-height-num" min="10" max="300" step="1" value="35">
                     <span class="param-unit">mm</span>
                   </div>
                 </div>
-                <div id="wb-fixed-anchor-group" class="mini-grid-2" style="margin-top:6px; display:none;">
+                <div id="wb-fixed-anchor-group" class="mini-grid-2" style="margin-top:12px; display:none;">
                   <div class="form-field">
                     <label>Anchor Z (mm)</label>
                     <input type="number" id="wb-anchor-z" step="5" value="150">
@@ -286,11 +261,11 @@
 
               <div class="card">
                 <h4>
-                  <span>Spanwise 3D Stations (Lofting)</span>
+                  <span>Spanwise 3D stations (lofting)</span>
                   <div class="toolbar-row">
                     <button class="btn btn-xs" id="btn-stations-uniform" title="Switch to uniform 2D extrusion across full span">Uniform</button>
-                    <button class="btn btn-xs" id="btn-stations-preset-fw" title="Apply 3-station tapered & washed-out front wing profile">3D Preset</button>
-                    <button class="btn btn-primary btn-xs" id="btn-add-station">+ Add Station</button>
+                    <button class="btn btn-xs" id="btn-stations-preset-fw" title="Apply 3-station tapered & washed-out front wing profile">3D preset</button>
+                    <button class="btn btn-xs" id="btn-add-station">+ Add station</button>
                   </div>
                 </h4>
                 <p class="field-hint" id="stations-mode-hint" style="margin-bottom:6px;">
@@ -304,23 +279,23 @@
             <div class="builder-pane" id="bpane-endplate">
               <div class="card">
                 <div class="toggle-row">
-                  <label><input type="checkbox" id="wb-ep-enabled" checked> Endplate Enabled</label>
-                  <span class="muted mono">Outboard Tip</span>
+                  <label><input type="checkbox" id="wb-ep-enabled" checked> Endplate enabled</label>
+                  <span class="muted">Outboard tip</span>
                 </div>
                 <div id="wb-ep-fields" style="margin-top:8px;">
                   <div class="form-grid">
                     <div class="form-field">
-                      <label>Sizing Mode</label>
+                      <label>Sizing mode</label>
                       <select id="wb-ep-mode">
-                        <option value="auto_envelope">Auto-Envelope (wrap wing)</option>
-                        <option value="fixed_box">Fixed Rules Box</option>
+                        <option value="auto_envelope">Auto-envelope (wrap wing)</option>
+                        <option value="fixed_box">Fixed rules box</option>
                       </select>
                     </div>
                     <div class="form-field">
-                      <label>Wing-Endplate Junction</label>
+                      <label>Wing-endplate junction</label>
                       <select id="wb-ep-junction">
-                        <option value="embed">Embed into Endplate</option>
-                        <option value="planar_trim">Planar Trim</option>
+                        <option value="embed">Embed into endplate</option>
+                        <option value="planar_trim">Planar trim</option>
                       </select>
                     </div>
                     <div class="form-field">
@@ -328,15 +303,15 @@
                       <input type="number" id="wb-ep-thick" min="2" max="25" step="0.5" value="6">
                     </div>
                     <div class="form-field">
-                      <label>LE Corner Radius (mm)</label>
+                      <label>LE corner radius (mm)</label>
                       <input type="number" id="wb-ep-radius" min="0" max="25" step="0.5" value="3">
                     </div>
                     <div class="form-field">
-                      <label>Envelope Margin (mm)</label>
+                      <label>Envelope margin (mm)</label>
                       <input type="number" id="wb-ep-margin" min="0" max="100" step="1" value="20">
                     </div>
                     <div class="form-field">
-                      <label>Embed Depth (mm)</label>
+                      <label>Embed depth (mm)</label>
                       <input type="number" id="wb-ep-embed" min="0" max="10" step="0.5" value="2">
                     </div>
                   </div>
@@ -345,13 +320,13 @@
 
               <div class="card">
                 <div class="toggle-row">
-                  <label><input type="checkbox" id="wb-fp-enabled"> Ground-Effect Footplate</label>
-                  <span class="muted mono">Front Wing Flange</span>
+                  <label><input type="checkbox" id="wb-fp-enabled"> Ground-effect footplate</label>
+                  <span class="muted">Front wing flange</span>
                 </div>
                 <div id="wb-fp-fields" style="margin-top:8px; display:none;">
                   <div class="form-grid">
                     <div class="form-field">
-                      <label>Flange Width (mm)</label>
+                      <label>Flange width (mm)</label>
                       <input type="number" id="wb-fp-width" min="10" max="150" step="1" value="45">
                     </div>
                     <div class="form-field">
@@ -359,11 +334,11 @@
                       <input type="number" id="wb-fp-thick" min="2" max="20" step="0.5" value="5">
                     </div>
                     <div class="form-field">
-                      <label>Inboard Split (%)</label>
+                      <label>Inboard split (%)</label>
                       <input type="number" id="wb-fp-inboard" min="0" max="100" step="5" value="70">
                     </div>
                     <div class="form-field">
-                      <label>Z Margin (mm)</label>
+                      <label>Z margin (mm)</label>
                       <input type="number" id="wb-fp-zmargin" min="0" max="100" step="1" value="0">
                     </div>
                   </div>
@@ -374,40 +349,40 @@
             <!-- SUB-TAB 4: RULES BOX, KEEP-OUTS & CHECKLIST -->
             <div class="builder-pane" id="bpane-rules">
               <div class="card">
-                <h4>Live Rules &amp; Manufacturability Checklist</h4>
+                <h4>Live rules &amp; manufacturability checklist</h4>
                 <div class="check-list" id="wb-rules-checklist"></div>
               </div>
 
               <div class="card">
-                <h4>FSAE Rules Envelope Box (mm)</h4>
+                <h4>FSAE rules envelope box (mm)</h4>
                 <p class="field-hint" style="margin-bottom:6px;">X = half-span, Y = height above ground, Z = longitudinal (+Z forward).</p>
                 <div class="mini-grid-3">
-                  <div class="form-field"><label>X Min</label><input type="number" id="wb-rb-xmin" step="10"></div>
-                  <div class="form-field"><label>Y Min</label><input type="number" id="wb-rb-ymin" step="10"></div>
-                  <div class="form-field"><label>Z Min</label><input type="number" id="wb-rb-zmin" step="10"></div>
-                  <div class="form-field"><label>X Max</label><input type="number" id="wb-rb-xmax" step="10"></div>
-                  <div class="form-field"><label>Y Max</label><input type="number" id="wb-rb-ymax" step="10"></div>
-                  <div class="form-field"><label>Z Max</label><input type="number" id="wb-rb-zmax" step="10"></div>
+                  <div class="form-field"><label>X min</label><input type="number" id="wb-rb-xmin" step="10"></div>
+                  <div class="form-field"><label>Y min</label><input type="number" id="wb-rb-ymin" step="10"></div>
+                  <div class="form-field"><label>Z min</label><input type="number" id="wb-rb-zmin" step="10"></div>
+                  <div class="form-field"><label>X max</label><input type="number" id="wb-rb-xmax" step="10"></div>
+                  <div class="form-field"><label>Y max</label><input type="number" id="wb-rb-ymax" step="10"></div>
+                  <div class="form-field"><label>Z max</label><input type="number" id="wb-rb-zmax" step="10"></div>
                 </div>
               </div>
 
               <div class="card">
                 <h4>
-                  <span>Keep-Out Zones (Tire / Chassis, mm)</span>
-                  <button class="btn btn-primary btn-xs" id="btn-add-keepout">+ Add Keep-Out</button>
+                  <span>Keep-out zones (tire / chassis, mm)</span>
+                  <button class="btn btn-xs" id="btn-add-keepout">+ Add keep-out</button>
                 </h4>
                 <div id="keepouts-container" style="display:flex; flex-direction:column; gap:6px;"></div>
               </div>
 
               <div class="card">
-                <h4>Manufacturability &amp; Mesh Gate Limits</h4>
+                <h4>Manufacturability &amp; mesh gate limits</h4>
                 <div class="form-grid">
-                  <div class="form-field"><label>Min Slot Gap (mm)</label><input type="number" id="wb-con-gap" step="0.5" min="2" max="30"></div>
-                  <div class="form-field"><label>Min Clearance (mm)</label><input type="number" id="wb-con-clr" step="0.5" min="1" max="30"></div>
-                  <div class="form-field"><label>Min TE Thick (mm)</label><input type="number" id="wb-con-te" step="0.1" min="0.5" max="10"></div>
-                  <div class="form-field"><label>Min AoA Step (°)</label><input type="number" id="wb-con-aoa" step="1" min="0" max="25"></div>
-                  <div class="form-field"><label>Min Spar Thick (mm)</label><input type="number" id="wb-con-spar" step="1" min="2" max="40"></div>
-                  <div class="form-field"><label>Box Margin (mm)</label><input type="number" id="wb-con-boxm" step="0.5" min="0" max="20"></div>
+                  <div class="form-field"><label>Min slot gap (mm)</label><input type="number" id="wb-con-gap" step="0.5" min="2" max="30"></div>
+                  <div class="form-field"><label>Min clearance (mm)</label><input type="number" id="wb-con-clr" step="0.5" min="1" max="30"></div>
+                  <div class="form-field"><label>Min TE thick (mm)</label><input type="number" id="wb-con-te" step="0.1" min="0.5" max="10"></div>
+                  <div class="form-field"><label>Min AoA step (°)</label><input type="number" id="wb-con-aoa" step="1" min="0" max="25"></div>
+                  <div class="form-field"><label>Min spar thick (mm)</label><input type="number" id="wb-con-spar" step="1" min="2" max="40"></div>
+                  <div class="form-field"><label>Box margin (mm)</label><input type="number" id="wb-con-boxm" step="0.5" min="0" max="20"></div>
                 </div>
               </div>
             </div>
@@ -415,49 +390,45 @@
             <!-- SUB-TAB 5: SAVE, CAD EXPORT & RAPIDFOAM CASE -->
             <div class="builder-pane" id="bpane-export">
               <div class="card">
-                <h4>Save Wing as Study Preset</h4>
+                <h4>Save wing as study preset</h4>
                 <div class="form-grid">
                   <div class="form-field">
-                    <label>Study Name</label>
+                    <label>Study name</label>
                     <input type="text" id="wb-study-name" value="">
                   </div>
                   <div class="form-field">
-                    <label>Save Filename (.json)</label>
+                    <label>Save filename (.json)</label>
                     <input type="text" id="wb-save-filename" placeholder="my_wing_v2.json">
                   </div>
                 </div>
-                <div class="toolbar-row" style="margin-top:8px; justify-content:space-between;">
-                  <button class="btn btn-xs" id="btn-reset-params">Revert to Saved</button>
-                  <div class="toolbar-row">
-                    <button class="btn btn-primary btn-sm" id="btn-save-study-as">Save &amp; Sync Study</button>
-                  </div>
+                <div class="toolbar-row" style="margin-top:12px; justify-content:flex-end;">
+                  <button class="btn" id="btn-save-study-as">Save as</button>
                 </div>
                 <p class="field-hint" style="margin-top:6px;">
-                  Automatically updates optimization bounds in Optimization (Tab 3) to match any added/removed elements.
+                  Saving also updates the design variables on the Optimization page to match added or removed elements.
                 </p>
               </div>
 
               <div class="card">
-                <h4>CAD &amp; Comparison</h4>
+                <h4>CAD &amp; comparison</h4>
                 <div class="toolbar-row">
-                  <button class="btn btn-primary" id="btn-download-zip">Download CAD .zip</button>
-                  <button class="btn" id="btn-add-designer-compare">+ Add to Compare</button>
-                  <button class="btn btn-success" id="btn-send-to-launcher">Study Launcher &rarr;</button>
+                  <button class="btn" id="btn-add-designer-compare">Add to compare</button>
+                  <button class="btn" id="btn-send-to-launcher">Go to optimization</button>
                 </div>
                 <p class="field-hint" style="margin-top:7px;" id="step-capability-note">
-                  Includes watertight STLs + design.json (and SolidWorks .step when build123d is installed).
+                  "Download CAD" below gives watertight STLs and design.json (plus a SolidWorks .step when build123d is installed).
                 </p>
               </div>
 
               <div class="card">
-                <h4>RapidFOAM Single-Case Export</h4>
+                <h4>RapidFOAM single-case export</h4>
                 <div class="form-grid">
                   <div class="form-field">
-                    <label>Output Folder (under runs/)</label>
+                    <label>Output folder (under runs/)</label>
                     <input type="text" id="export-case-name" value="studio_design">
                   </div>
                   <div class="form-field">
-                    <label>Fidelity Preset</label>
+                    <label>Fidelity preset</label>
                     <select id="export-case-fidelity">
                       <option value="fast" selected>fast (~2M cells)</option>
                       <option value="standard">standard (~9M cells)</option>
@@ -465,40 +436,45 @@
                     </select>
                   </div>
                 </div>
-                <button class="btn btn-primary" id="btn-build-case" style="margin-top:8px;">Build RapidFOAM Case</button>
+                <button class="btn" id="btn-build-case" style="margin-top:12px;">Build RapidFOAM case</button>
               </div>
             </div>
+          </div>
+          <div class="action-bar">
+            <button class="btn btn-ghost" id="btn-reset-params" title="Throw away unsaved edits and reload the study file">Revert</button>
+            <button class="btn" id="btn-download-zip">Download CAD</button>
+            <button class="btn btn-primary" id="btn-quick-save-study" title="Save the wing to the active study file">Save study</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ==================== TAB 2: CFD SETUP (RAPIDFOAM) ==================== -->
+    <!-- ==================== CFD SETUP (RAPIDFOAM) ==================== -->
     <section class="tab-pane" id="tab-cfd">
       <div class="split-layout has-resizer" id="split-cfd">
         <!-- Left: 3D Wind Tunnel, Wake Boxes & Live RapidFOAM Mesh Plan -->
         <div class="panel" id="cfd-viewport-panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
             <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0;">
-              <h3>Wind Tunnel &amp; Mesh Plan</h3>
-              <span class="badge badge-info" id="cfd-plan-elapsed">-- ms</span>
+              <h3>Wind tunnel &amp; mesh plan</h3>
+              <span class="muted num" id="cfd-plan-elapsed">-- ms</span>
             </div>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0;">
-              <button class="btn btn-xs" id="btn-cfd-refresh-plan" title="Recompute RapidFOAM mesh & layer plan">Refresh Plan</button>
+              <button class="btn btn-xs" id="btn-cfd-refresh-plan" title="Recompute RapidFOAM mesh & layer plan">Refresh plan</button>
               <button class="btn btn-ghost btn-xs" id="btn-cfd-recenter" title="Recenter 3D camera">Recenter</button>
-              <button class="btn btn-secondary btn-xs btn-restore-inspector" data-restore-split="split-cfd" title="Show CFD Config Panel">Show Config</button>
+              <button class="btn btn-xs btn-restore-inspector" data-restore-split="split-cfd" title="Show CFD Config Panel">Show config</button>
             </div>
           </div>
 
           <div class="viewport-stage" style="min-height:320px;">
-            <div class="viewport-overlay-top" id="cfd-3d-overlay" style="display:flex;">
+            <div class="viewer-overlay-tools" id="cfd-3d-overlay">
               <div class="glass-pill">
                 <label title="Coordinate axes"><input type="checkbox" id="cfd-chk-axes" checked> Axes</label>
-                <label title="Wind tunnel domain box & symmetry plane"><input type="checkbox" id="cfd-chk-domain" checked> <span class="cfd-legend-dot" style="background:#3b82f6;"></span>Domain</label>
-                <label title="Near & Far wake refinement boxes"><input type="checkbox" id="cfd-chk-wake" checked> <span class="cfd-legend-dot" style="background:#10b981;"></span>Wake</label>
+                <label title="Wind tunnel domain box & symmetry plane"><input type="checkbox" id="cfd-chk-domain" checked> <span class="cfd-legend-dot" style="background:#868990;"></span>Domain</label>
+                <label title="Near & Far wake refinement boxes"><input type="checkbox" id="cfd-chk-wake" checked> <span class="cfd-legend-dot" style="background:#00a888;"></span>Wake</label>
                 <label title="Ground reference plane"><input type="checkbox" id="cfd-chk-ground" checked> Ground</label>
                 <label title="Freestream flow vector (-Z)"><input type="checkbox" id="cfd-chk-flow" checked> Flow</label>
-                <label title="Center of Rotation (CofR)"><input type="checkbox" id="cfd-chk-cofr" checked> <span class="cfd-legend-dot" style="background:#f97316;"></span>CofR</label>
+                <label title="Center of Rotation (CofR)"><input type="checkbox" id="cfd-chk-cofr" checked> <span class="cfd-legend-dot" style="background:#e76624;"></span>CofR</label>
               </div>
               <div class="glass-pill">
                 <button class="btn-vtool active" id="btn-cfd-fit-domain">Domain</button>
@@ -510,22 +486,22 @@
                 <button class="btn-vtool" data-cfd-cam="front">Front</button>
               </div>
             </div>
-            <div id="cfd-viewer-3d" style="width:100%; height:100%; min-height:320px;"></div>
-            <div class="viewport-badge-bottom mono" id="cfd-domain-dims-badge">Domain: --</div>
+            <div id="cfd-viewer-3d"></div>
+            <div class="viewport-badge-bottom" id="cfd-domain-dims-badge">Domain: --</div>
           </div>
 
           <!-- Live RapidFOAM Mesh & Layer Plan KPIs -->
           <div class="cfd-plan-strip">
             <div class="cfd-plan-kpi">
-              <div class="cfd-plan-kpi-label">Base Cell</div>
+              <div class="cfd-plan-kpi-label">Base cell</div>
               <div class="cfd-plan-kpi-val" id="cfd-kpi-basecell">--</div>
             </div>
             <div class="cfd-plan-kpi">
-              <div class="cfd-plan-kpi-label">BlockMesh Cells</div>
+              <div class="cfd-plan-kpi-label">BlockMesh cells</div>
               <div class="cfd-plan-kpi-val" id="cfd-kpi-blockcells">--</div>
             </div>
             <div class="cfd-plan-kpi">
-              <div class="cfd-plan-kpi-label">Prism Stack</div>
+              <div class="cfd-plan-kpi-label">Prism stack</div>
               <div class="cfd-plan-kpi-val" id="cfd-kpi-stack">--</div>
             </div>
             <div class="cfd-plan-kpi">
@@ -539,17 +515,6 @@
             <div class="cfd-alert-line ok">Switch to CFD Setup to compute live RapidFOAM mesh plan…</div>
           </div>
 
-          <!-- Action Bar: Build Single Case / Submit Single / Run Grid Study -->
-          <div style="padding:8px 10px; border-top:1px solid var(--border-subtle); background:var(--bg-surface-raised); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; flex-shrink:0;">
-            <div class="toolbar-row" style="flex:1; min-width:180px;">
-              <label class="muted" style="white-space:nowrap;">Case:</label>
-              <input type="text" id="cfd-single-case-name" style="flex:1; min-width:120px; padding:4px 7px; font-size:11.5px;" value="rw26_single">
-            </div>
-            <div class="toolbar-row">
-              <button class="btn btn-secondary btn-xs" id="btn-cfd-build-single" title="Generate OpenFOAM case under runs/">Build Local Case</button>
-              <button class="btn btn-primary btn-xs" id="btn-cfd-submit-single" title="Upload & submit single wing CFD job to connected HPC">Run Single on HPC</button>
-            </div>
-          </div>
         </div>
 
         <div class="split-resizer" data-split="split-cfd" title="Drag to resize viewport / config"></div>
@@ -557,52 +522,55 @@
         <!-- Right: Full RapidFOAM Configuration (5 Sub-Tabs) -->
         <div class="panel">
           <div class="panel-header">
-            <h3>RapidFOAM Case Configuration</h3>
+            <h3>RapidFOAM case configuration</h3>
             <div class="toolbar-row">
-              <button class="btn btn-secondary btn-xs" id="btn-cfd-open-json">JSON Code</button>
-              <button class="btn btn-primary btn-xs" id="btn-cfd-save-study">Save Study</button>
+              <button class="btn btn-xs" id="btn-cfd-open-json">JSON code</button>
               <button class="btn btn-ghost btn-xs" data-collapse-split="split-cfd" title="Collapse Config Panel">&raquo;</button>
             </div>
           </div>
 
           <div class="builder-subtabs" id="cfd-subtabs">
             <button class="builder-subtab active" data-cfd-sub="cfd-pane-fidelity">Fidelity</button>
-            <button class="builder-subtab" data-cfd-sub="cfd-pane-flow">Flow &amp; Air</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-flow">Flow &amp; air</button>
             <button class="builder-subtab" data-cfd-sub="cfd-pane-domain">Domain</button>
             <button class="builder-subtab" data-cfd-sub="cfd-pane-mesh">Mesh &amp; BL</button>
-            <button class="builder-subtab" data-cfd-sub="cfd-pane-solver">Solver &amp; HPC</button>
+            <button class="builder-subtab" data-cfd-sub="cfd-pane-solver">Solver &amp; cluster</button>
           </div>
 
           <div class="panel-body">
             <!-- SUB-TAB 1: Fidelity & Grid Study -->
             <div class="builder-pane active" id="cfd-pane-fidelity">
-              <div class="cfd-section-title">Explore Fidelity Preset (Used by Optimization &amp; Single Runs)</div>
+              <div class="cfd-section-title">Mesh for optimization trials and single runs</div>
               <div class="fidelity-grid" id="cfd-fidelity-cards">
                 <label class="fidelity-card selected" data-fidelity="fast">
                   <input type="radio" name="cfd-explore-fidelity" value="fast" checked>
-                  <div class="fidelity-card-title"><span>Fast</span><span class="fidelity-card-meta">L/20 · 800 it</span></div>
-                  <div class="fidelity-card-desc">Optuna exploration &amp; fast turnaround (~2–3M cells)</div>
+                  <div class="fidelity-card-title">Fast</div>
+                  <div class="fidelity-card-meta">Base cell L/20 · 1000 iterations</div>
+                  <div class="fidelity-card-desc">Exploration trials, about 2–3 M cells.</div>
                 </label>
                 <label class="fidelity-card" data-fidelity="standard">
                   <input type="radio" name="cfd-explore-fidelity" value="standard">
-                  <div class="fidelity-card-title"><span>Standard</span><span class="fidelity-card-meta">L/30 · 2500 it</span></div>
-                  <div class="fidelity-card-desc">Production aerodynamic balance &amp; Stage 2 verification</div>
+                  <div class="fidelity-card-title">Standard</div>
+                  <div class="fidelity-card-meta">Base cell L/30 · 2500 iterations</div>
+                  <div class="fidelity-card-desc">Force results and stage 2 checks.</div>
                 </label>
                 <label class="fidelity-card" data-fidelity="fine">
                   <input type="radio" name="cfd-explore-fidelity" value="fine">
-                  <div class="fidelity-card-title"><span>Fine</span><span class="fidelity-card-meta">L/37.5 · 2500 it</span></div>
-                  <div class="fidelity-card-desc">High-resolution boundary layer &amp; wake vortex capture</div>
+                  <div class="fidelity-card-title">Fine</div>
+                  <div class="fidelity-card-meta">Base cell L/37.5 · 2500 iterations</div>
+                  <div class="fidelity-card-desc">Resolved boundary layer and wake.</div>
                 </label>
                 <label class="fidelity-card" data-fidelity="grid">
                   <input type="radio" name="cfd-explore-fidelity" value="grid">
-                  <div class="fidelity-card-title"><span>Grid Study</span><span class="fidelity-card-meta">3 meshes</span></div>
-                  <div class="fidelity-card-desc">Richardson mesh independence (coarse &rarr; medium &rarr; fine)</div>
+                  <div class="fidelity-card-title">Grid study</div>
+                  <div class="fidelity-card-meta">3 cases</div>
+                  <div class="fidelity-card-desc">Coarse, medium and fine with the same physics.</div>
                 </label>
               </div>
 
-              <div class="mini-grid-2" style="margin-top:4px;">
+              <div class="mini-grid-2">
                 <div class="form-field">
-                  <label>Stage 2 Verify Fidelity</label>
+                  <label>Stage 2 verify fidelity</label>
                   <select id="cfd-verify-fidelity">
                     <option value="fast">fast</option>
                     <option value="standard" selected>standard</option>
@@ -610,31 +578,30 @@
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Verify Top-K Pareto Winners</label>
+                  <label>Verify top-K Pareto winners</label>
                   <input type="number" id="cfd-verify-topk" step="1" min="1" max="20">
                 </div>
               </div>
 
               <!-- Richardson Grid Study Card -->
-              <div class="card" id="cfd-grid-study-card" style="margin-top:4px;">
+              <div class="card" id="cfd-grid-study-card">
                 <h4>
-                  <span>Richardson Grid-Independence Study (3 Meshes)</span>
-                  <span class="badge badge-info">Design Report Proof</span>
+                  <span>Richardson grid-independence study (3 meshes)</span>
                 </h4>
                 <div class="muted" style="margin-bottom:8px;">
-                  Generates 3 cases from your current Tab 1 wing varying <strong>only</strong> background resolution (<code>cells_per_length</code>) while pinning physics, layers, and iterations.
+                  Generates 3 cases from the current wing, varying <strong>only</strong> background resolution (<code>cells_per_length</code>) while pinning physics, layers, and iterations.
                 </div>
                 <div class="mini-grid-2">
                   <div class="form-field">
-                    <label>Grid Study Name</label>
+                    <label>Grid study name</label>
                     <input type="text" id="cfd-grid-name" value="rw26_grid_study">
                   </div>
                   <div class="form-field">
-                    <label>Pinned Base Preset</label>
+                    <label>Pinned base preset</label>
                     <select id="cfd-grid-base-preset">
-                      <option value="fast">fast (800 iters)</option>
-                      <option value="standard" selected>standard (2500 iters)</option>
-                      <option value="fine">fine (2500 iters)</option>
+                      <option value="fast">fast (1000 iterations)</option>
+                      <option value="standard" selected>standard (2500 iterations)</option>
+                      <option value="fine">fine (2500 iterations)</option>
                     </select>
                   </div>
                   <div class="form-field">
@@ -642,7 +609,7 @@
                     <input type="text" id="cfd-grid-levels" value="20, 30, 45" placeholder="20, 30, 45">
                   </div>
                   <div class="form-field">
-                    <label>Co-Refine Surface Levels</label>
+                    <label>Co-refine surface levels</label>
                     <select id="cfd-grid-corefine">
                       <option value="false" selected>Off (clean background ladder)</option>
                       <option value="true">On (+0 / +1 / +2 surface)</option>
@@ -650,47 +617,47 @@
                   </div>
                 </div>
                 <div class="toolbar-row" style="margin-top:8px; justify-content:flex-end;">
-                  <button class="btn btn-secondary btn-xs" id="btn-cfd-grid-local">Generate 3 Cases Locally</button>
-                  <button class="btn btn-primary btn-xs" id="btn-cfd-grid-hpc">Submit 3 Cases to HPC</button>
+                  <button class="btn btn-xs" id="btn-cfd-grid-local">Generate 3 cases locally</button>
+                  <button class="btn btn-xs" id="btn-cfd-grid-hpc">Run 3 cases on cluster</button>
                 </div>
               </div>
             </div>
 
             <!-- SUB-TAB 2: Flow, Ground & Turbulence/Fluid -->
             <div class="builder-pane" id="cfd-pane-flow">
-              <div class="cfd-section-title">Freestream Flow (Axis Locked: -Z Flow, -Y Downforce)</div>
+              <div class="cfd-section-title">Freestream flow (axis locked: -Z flow, -Y downforce)</div>
               <div class="cfd-dual-vel">
                 <div class="form-field">
                   <label>Velocity (m/s)</label>
                   <input type="number" id="cfd-velocity" step="0.5" min="1" max="100">
                 </div>
-                <span class="muted" style="padding-top:14px;">&approx;</span>
+                <span class="muted">&approx;</span>
                 <div class="form-field">
                   <label>Speed (km/h)</label>
                   <input type="number" id="cfd-velocity-kmh" step="1" min="5" max="360">
                 </div>
               </div>
-              <input type="range" id="cfd-velocity-slider" min="5" max="45" step="0.5" value="20" style="width:100%;">
+              <input type="range" id="cfd-velocity-slider" min="5" max="45" step="0.5" value="20">
 
               <div class="mini-grid-2">
                 <div class="form-field">
-                  <label>Ground Boundary Condition</label>
+                  <label>Ground boundary condition</label>
                   <select id="cfd-ground-mode">
-                    <option value="slip">slip (Free-Air / Rear Wing)</option>
-                    <option value="moving">moving (Moving Road / Front Wing)</option>
-                    <option value="fixed">fixed (Stationary Floor)</option>
+                    <option value="slip">slip (free-air / rear wing)</option>
+                    <option value="moving">moving (moving road / front wing)</option>
+                    <option value="fixed">fixed (stationary floor)</option>
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Symmetry Plane X (m)</label>
+                  <label>Symmetry plane X (m)</label>
                   <input type="number" id="cfd-sym-plane" step="0.01" placeholder="0.0">
                 </div>
               </div>
 
-              <div class="cfd-section-title">Turbulence Model &amp; Air Properties</div>
+              <div class="cfd-section-title">Turbulence model &amp; air properties</div>
               <div class="mini-grid-3">
                 <div class="form-field">
-                  <label>RANS Model</label>
+                  <label>RANS model</label>
                   <select id="cfd-turb-model">
                     <option value="kOmegaSST">kOmegaSST</option>
                     <option value="kEpsilon">kEpsilon</option>
@@ -703,17 +670,17 @@
                   <input type="number" id="cfd-turb-intensity" step="0.001" min="0.0001" max="0.2">
                 </div>
                 <div class="form-field">
-                  <label>nut / nu Ratio</label>
+                  <label>nut / nu ratio</label>
                   <input type="number" id="cfd-turb-nutratio" step="1" min="1" max="200" placeholder="10">
                 </div>
               </div>
               <div class="mini-grid-2">
                 <div class="form-field">
-                  <label>Air Density rho (kg/m&sup3;)</label>
+                  <label>Air density rho (kg/m&sup3;)</label>
                   <input type="number" id="cfd-fluid-rho" step="0.005" placeholder="1.225">
                 </div>
                 <div class="form-field">
-                  <label>Kinematic Viscosity nu (m&sup2;/s)</label>
+                  <label>Kinematic viscosity nu (m&sup2;/s)</label>
                   <input type="number" id="cfd-fluid-nu" step="1e-7" placeholder="1.516e-5">
                 </div>
               </div>
@@ -721,47 +688,47 @@
 
             <!-- SUB-TAB 3: Domain & Ground -->
             <div class="builder-pane" id="cfd-pane-domain">
-              <div class="cfd-section-title">Wind Tunnel Domain Sizing</div>
+              <div class="cfd-section-title">Wind tunnel domain sizing</div>
               <div class="form-field">
-                <label>Domain Sizing Mode</label>
+                <label>Domain sizing mode</label>
                 <select id="cfd-domain-mode">
-                  <option value="rules_box">Auto — Locked to Study Rules Box (Recommended for Optimization)</option>
-                  <option value="stl">Auto — Scaled per-STL Bounds (RapidFOAM Native)</option>
-                  <option value="custom">Custom Explicit [Min / Max] Box</option>
+                  <option value="rules_box">Auto — locked to study rules box (recommended for optimization)</option>
+                  <option value="stl">Auto — scaled per-STL bounds (RapidFOAM native)</option>
+                  <option value="custom">Custom explicit [min / max] box</option>
                 </select>
                 <span class="field-hint">Rules-box lock guarantees identical blockage &amp; background grid across every optimization trial.</span>
               </div>
 
               <div id="cfd-domain-padding-group">
-                <div class="cfd-section-title">Auto-Domain Padding Multipliers (blank = fidelity preset)</div>
+                <div class="cfd-section-title">Auto-domain padding multipliers (blank = fidelity preset)</div>
                 <div class="mini-grid-2">
                   <div class="form-field"><label>Upstream (+Z &times; L)</label><input type="number" id="cfd-pad-up" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
                   <div class="form-field"><label>Downstream (-Z &times; L)</label><input type="number" id="cfd-pad-down" step="0.5" min="2" max="25" placeholder="auto (6 / 8 / 10)"></div>
                   <div class="form-field"><label>Lateral (+X &times; W)</label><input type="number" id="cfd-pad-lat" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
-                  <div class="form-field"><label>Top / Bottom (&times; H)</label><input type="number" id="cfd-pad-top" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
+                  <div class="form-field"><label>Top / bottom (&times; H)</label><input type="number" id="cfd-pad-top" step="0.5" min="1" max="15" placeholder="auto (3 / 4 / 5)"></div>
                 </div>
               </div>
 
               <div id="cfd-domain-custom-group" style="display:none;">
-                <div class="cfd-section-title">Custom Domain Box Coordinates (m)</div>
+                <div class="cfd-section-title">Custom domain box coordinates (m)</div>
                 <div class="mini-grid-3">
-                  <div class="form-field"><label>X Min</label><input type="number" id="cfd-dom-xmin" step="0.1"></div>
-                  <div class="form-field"><label>Y Min</label><input type="number" id="cfd-dom-ymin" step="0.1"></div>
-                  <div class="form-field"><label>Z Min</label><input type="number" id="cfd-dom-zmin" step="0.2"></div>
-                  <div class="form-field"><label>X Max</label><input type="number" id="cfd-dom-xmax" step="0.1"></div>
-                  <div class="form-field"><label>Y Max</label><input type="number" id="cfd-dom-ymax" step="0.1"></div>
-                  <div class="form-field"><label>Z Max</label><input type="number" id="cfd-dom-zmax" step="0.2"></div>
+                  <div class="form-field"><label>X min</label><input type="number" id="cfd-dom-xmin" step="0.1"></div>
+                  <div class="form-field"><label>Y min</label><input type="number" id="cfd-dom-ymin" step="0.1"></div>
+                  <div class="form-field"><label>Z min</label><input type="number" id="cfd-dom-zmin" step="0.2"></div>
+                  <div class="form-field"><label>X max</label><input type="number" id="cfd-dom-xmax" step="0.1"></div>
+                  <div class="form-field"><label>Y max</label><input type="number" id="cfd-dom-ymax" step="0.1"></div>
+                  <div class="form-field"><label>Z max</label><input type="number" id="cfd-dom-zmax" step="0.2"></div>
                 </div>
               </div>
 
-              <div class="cfd-section-title">Ground Elevation Override (Optional)</div>
+              <div class="cfd-section-title">Ground elevation override (optional)</div>
               <div class="mini-grid-2">
                 <div class="form-field">
-                  <label>Absolute Ground Plane Y (m)</label>
+                  <label>Absolute ground plane Y (m)</label>
                   <input type="number" id="cfd-ground-plane" step="0.005" placeholder="auto (0.0 for ground)">
                 </div>
                 <div class="form-field">
-                  <label>Ride Height Clearance (m)</label>
+                  <label>Ride height clearance (m)</label>
                   <input type="number" id="cfd-ground-clearance" step="0.005" placeholder="unset">
                 </div>
               </div>
@@ -769,115 +736,115 @@
 
             <!-- SUB-TAB 4: Mesh, Per-Surface Overrides & Boundary Layers -->
             <div class="builder-pane" id="cfd-pane-mesh">
-              <div class="cfd-section-title">Background &amp; SnappyHexMesh Sizing</div>
+              <div class="cfd-section-title">Background &amp; SnappyHexMesh sizing</div>
               <div class="mini-grid-3">
                 <div class="form-field">
-                  <label>Base Cell (m)</label>
+                  <label>Base cell (m)</label>
                   <input type="number" id="cfd-base-cell" step="0.002" min="0.005" max="0.25" placeholder="auto">
                 </div>
                 <div class="form-field">
-                  <label>Cells / Length</label>
+                  <label>Cells / length</label>
                   <input type="number" id="cfd-cpl" step="1" min="8" max="80" placeholder="auto (20/30)">
                 </div>
                 <div class="form-field">
-                  <label>Max Surf Level</label>
+                  <label>Max surf level</label>
                   <input type="number" id="cfd-max-level" step="1" min="2" max="9">
                 </div>
                 <div class="form-field">
-                  <label>Surf Level Min</label>
+                  <label>Surf level min</label>
                   <input type="number" id="cfd-surf-min" step="1" min="1" max="8" placeholder="auto">
                 </div>
                 <div class="form-field">
-                  <label>Surf Level Max</label>
+                  <label>Surf level max</label>
                   <input type="number" id="cfd-surf-max" step="1" min="1" max="9" placeholder="auto">
                 </div>
                 <div class="form-field">
-                  <label>Edge Level</label>
+                  <label>Edge level</label>
                   <input type="number" id="cfd-edge-level" step="1" min="1" max="9" placeholder="auto">
                 </div>
                 <div class="form-field">
-                  <label>Near Wake Level</label>
+                  <label>Near wake level</label>
                   <input type="number" id="cfd-near-wake" step="1" min="0" max="6" placeholder="auto (2/3)">
                 </div>
                 <div class="form-field">
-                  <label>Far Wake Level</label>
+                  <label>Far wake level</label>
                   <input type="number" id="cfd-far-wake" step="1" min="0" max="5" placeholder="auto (1)">
                 </div>
                 <div class="form-field">
-                  <label>Feature Cells</label>
+                  <label>Feature cells</label>
                   <input type="number" id="cfd-feature-cells" step="0.5" min="1" max="12" placeholder="auto (3/4/5)">
                 </div>
               </div>
 
-              <div class="mini-grid-3" style="margin-top:2px;">
+              <div class="mini-grid-3">
                 <div class="form-field">
-                  <label>Background Grading</label>
+                  <label>Background grading</label>
                   <select id="cfd-grading">
-                    <option value="off">Off (Uniform)</option>
-                    <option value="auto">Auto (Far-Field)</option>
+                    <option value="off">Off (uniform)</option>
+                    <option value="auto">Auto (far-field)</option>
                   </select>
                 </div>
                 <div class="form-field">
-                  <label>Grading Ratio</label>
+                  <label>Grading ratio</label>
                   <input type="number" id="cfd-grading-ratio" step="0.5" min="1" max="20" placeholder="auto (3.0)">
                 </div>
                 <div class="form-field">
-                  <label>Feature Angle (deg)</label>
+                  <label>Feature angle (deg)</label>
                   <input type="number" id="cfd-feature-angle" step="5" min="10" max="90" placeholder="auto (35)">
                 </div>
               </div>
 
-              <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px; padding:4px 0;">
-                <label class="muted"><input type="checkbox" id="cfd-auto-gap" checked> Auto Gap Refinement (4 cells/slot)</label>
-                <label class="muted"><input type="checkbox" id="cfd-auto-size" checked> Auto Feature Sizing (per-part)</label>
-                <label class="muted"><input type="checkbox" id="cfd-auto-fangle" checked> Auto Feature Angle</label>
+              <div class="check-grid">
+                <label class="muted"><input type="checkbox" id="cfd-auto-gap" checked> Auto gap refinement (4 cells/slot)</label>
+                <label class="muted"><input type="checkbox" id="cfd-auto-size" checked> Auto feature sizing (per-part)</label>
+                <label class="muted"><input type="checkbox" id="cfd-auto-fangle" checked> Auto feature angle</label>
                 <label class="muted"><input type="checkbox" id="cfd-multiregion-snap" checked> multiRegionFeatureSnap</label>
               </div>
 
-              <div class="cfd-section-title" style="display:flex; justify-content:space-between; align-items:center;">
-                <span>Per-Surface Refinement Overrides</span>
-                <button class="btn btn-ghost btn-xs" id="btn-cfd-clear-persurf" style="padding:1px 6px; font-size:10px;">Reset All to Auto</button>
+              <div class="cfd-section-title">
+                <span>Per-surface refinement overrides</span>
+                <button class="btn btn-ghost btn-xs" id="btn-cfd-clear-persurf">Reset all to auto</button>
               </div>
               <table class="data-table compact-table cfd-persurf-table">
                 <thead>
-                  <tr><th>Part</th><th>Surf Min</th><th>Surf Max</th><th>Edge</th><th>Layers</th></tr>
+                  <tr><th>Part</th><th>Surf min</th><th>Surf max</th><th>Edge</th><th>Layers</th></tr>
                 </thead>
                 <tbody id="cfd-persurf-tbody"></tbody>
               </table>
 
-              <div class="cfd-section-title" style="margin-top:6px;">Boundary Layer Prism Stack</div>
+              <div class="cfd-section-title">Boundary layer prism stack</div>
               <div class="mini-grid-3">
                 <div class="form-field">
-                  <label>Sizing Mode</label>
+                  <label>Sizing mode</label>
                   <select id="cfd-bl-mode">
-                    <option value="yplus">y+ Target (Auto)</option>
+                    <option value="yplus">y+ target (auto)</option>
                     <option value="absolute">Absolute (m)</option>
                     <option value="relative">Relative (cell frac)</option>
                   </select>
                 </div>
                 <div class="form-field"><label>n_layers</label><input type="number" id="cfd-bl-nlayers" step="1" min="0" max="25"></div>
                 <div class="form-field"><label>Expansion</label><input type="number" id="cfd-bl-exp" step="0.05" min="1.05" max="1.5"></div>
-                <div class="form-field"><label>y+ Target</label><input type="number" id="cfd-bl-yplus" step="1" min="0.5" max="150" placeholder="30"></div>
-                <div class="form-field"><label>1st Layer (m / rel)</label><input type="number" id="cfd-bl-first" step="0.0001" min="0" placeholder="auto"></div>
-                <div class="form-field"><label>Min Thickness</label><input type="number" id="cfd-bl-minthick" step="0.00005" min="0" placeholder="auto"></div>
-                <div class="form-field"><label>Min Thick Ratio</label><input type="number" id="cfd-bl-minratio" step="0.05" min="0.05" max="1.0" placeholder="0.35"></div>
-                <div class="form-field"><label>Max Stack (mm)</label><input type="number" id="cfd-bl-maxstack" step="0.5" min="0.2" max="50" placeholder="auto 25% gap"></div>
-                <div class="form-field"><label>Ground Layers</label><input type="number" id="cfd-bl-gnd-nlayers" step="1" min="0" max="12" placeholder="auto"></div>
+                <div class="form-field"><label>y+ target</label><input type="number" id="cfd-bl-yplus" step="1" min="0.5" max="150" placeholder="30"></div>
+                <div class="form-field"><label>1st layer (m / rel)</label><input type="number" id="cfd-bl-first" step="0.0001" min="0" placeholder="auto"></div>
+                <div class="form-field"><label>Min thickness</label><input type="number" id="cfd-bl-minthick" step="0.00005" min="0" placeholder="auto"></div>
+                <div class="form-field"><label>Min thick ratio</label><input type="number" id="cfd-bl-minratio" step="0.05" min="0.05" max="1.0" placeholder="0.35"></div>
+                <div class="form-field"><label>Max stack (mm)</label><input type="number" id="cfd-bl-maxstack" step="0.5" min="0.2" max="50" placeholder="auto 25% gap"></div>
+                <div class="form-field"><label>Ground layers</label><input type="number" id="cfd-bl-gnd-nlayers" step="1" min="0" max="12" placeholder="auto"></div>
               </div>
-              <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:5px; padding:4px 0;">
+              <div class="check-grid check-grid-3">
                 <label class="muted"><input type="checkbox" id="cfd-bl-gnd-en"> Ground BL</label>
-                <label class="muted"><input type="checkbox" id="cfd-bl-twopass" checked> Two-Pass BL</label>
-                <label class="muted"><input type="checkbox" id="cfd-bl-yplusfit"> Auto y+ Fit</label>
+                <label class="muted"><input type="checkbox" id="cfd-bl-twopass" checked> Two-pass BL</label>
+                <label class="muted"><input type="checkbox" id="cfd-bl-yplusfit"> Auto y+ fit</label>
               </div>
             </div>
 
             <!-- SUB-TAB 5: Solver, Force Refs, Diagnostics & SLURM -->
             <div class="builder-pane" id="cfd-pane-solver">
-              <div class="cfd-section-title">Solver &amp; Convergence Monitor</div>
+              <div class="cfd-section-title">Solver &amp; convergence monitor</div>
               <div class="mini-grid-3">
-                <div class="form-field"><label>End Time (iters)</label><input type="number" id="cfd-solver-endtime" step="100" min="50" max="10000" placeholder="auto (800/2500)"></div>
-                <div class="form-field"><label>Write Interval</label><input type="number" id="cfd-solver-write" step="100" min="50" max="5000" placeholder="auto"></div>
-                <div class="form-field"><label>Purge Write</label><input type="number" id="cfd-solver-purge" step="1" min="0" max="20" placeholder="auto (2)"></div>
+                <div class="form-field"><label>End time (iters)</label><input type="number" id="cfd-solver-endtime" step="100" min="50" max="10000" placeholder="auto (1000/2500)"></div>
+                <div class="form-field"><label>Write interval</label><input type="number" id="cfd-solver-write" step="100" min="50" max="5000" placeholder="auto"></div>
+                <div class="form-field"><label>Purge write</label><input type="number" id="cfd-solver-purge" step="1" min="0" max="20" placeholder="auto (2)"></div>
                 <div class="form-field">
                   <label>Reconstruct</label>
                   <select id="cfd-solver-reconstruct">
@@ -887,15 +854,15 @@
                     <option value="all">all</option>
                   </select>
                 </div>
-                <div class="form-field"><label>Mon. Window</label><input type="number" id="cfd-mon-window" step="20" min="20" max="1000" placeholder="200"></div>
-                <div class="form-field"><label>Mon. Thresh (%)</label><input type="number" id="cfd-mon-thresh" step="0.1" min="0.05" max="10" placeholder="0.5"></div>
-                <div class="form-field"><label>Min Iters</label><input type="number" id="cfd-mon-miniters" step="50" min="50" max="5000" placeholder="300"></div>
+                <div class="form-field"><label>Mon. window</label><input type="number" id="cfd-mon-window" step="20" min="20" max="1000" placeholder="200"></div>
+                <div class="form-field"><label>Mon. thresh (%)</label><input type="number" id="cfd-mon-thresh" step="0.1" min="0.05" max="10" placeholder="0.5"></div>
+                <div class="form-field"><label>Min iters</label><input type="number" id="cfd-mon-miniters" step="50" min="50" max="5000" placeholder="300"></div>
                 <div class="form-field" style="grid-column:span 2; justify-content:flex-end; padding-bottom:4px;">
-                  <label class="muted"><input type="checkbox" id="cfd-mon-faildiv" checked> Fail Job on Divergence (early blow-up abort)</label>
+                  <label class="muted"><input type="checkbox" id="cfd-mon-faildiv" checked> Fail job on divergence (early blow-up abort)</label>
                 </div>
               </div>
 
-              <div class="cfd-section-title">Force References &amp; Diagnostic Field Outputs</div>
+              <div class="cfd-section-title">Force references &amp; diagnostic field outputs</div>
               <div class="mini-grid-3">
                 <div class="form-field"><label>Aref (m&sup2;)</label><input type="number" id="cfd-ref-aref" step="0.1" min="0.01" placeholder="1.0"></div>
                 <div class="form-field"><label>lRef (m)</label><input type="number" id="cfd-ref-lref" step="0.1" min="0.01" placeholder="1.0"></div>
@@ -903,30 +870,30 @@
                 <div class="form-field"><label>CofR Y (m)</label><input type="number" id="cfd-cofr-y" step="0.05" placeholder="auto"></div>
                 <div class="form-field"><label>CofR Z (m)</label><input type="number" id="cfd-cofr-z" step="0.05" placeholder="auto"></div>
               </div>
-              <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px; padding:4px 0;">
+              <div class="check-grid">
                 <label class="muted"><input type="checkbox" id="cfd-fo-yplus" checked> yPlus</label>
                 <label class="muted"><input type="checkbox" id="cfd-fo-wss" checked> wallShearStress</label>
                 <label class="muted"><input type="checkbox" id="cfd-fo-minmax" checked> fieldMinMax</label>
                 <label class="muted"><input type="checkbox" id="cfd-fo-vort"> vorticity</label>
               </div>
 
-              <div class="cfd-section-title">Parallel &amp; SLURM Cluster Directives</div>
+              <div class="cfd-section-title">Parallel &amp; SLURM cluster directives</div>
               <div class="mini-grid-3">
-                <div class="form-field"><label>CPU Cores (n_procs)</label><input type="number" id="cfd-nprocs" step="1" min="1" max="256"></div>
+                <div class="form-field"><label>CPU cores (n_procs)</label><input type="number" id="cfd-nprocs" step="1" min="1" max="256"></div>
                 <div class="form-field">
-                  <label>Decomp Method</label>
+                  <label>Decomp method</label>
                   <select id="cfd-parallel-method">
                     <option value="scotch">scotch (auto)</option>
                     <option value="hierarchical">hierarchical</option>
                     <option value="simple">simple</option>
                   </select>
                 </div>
-                <div class="form-field"><label>CPUs / Task</label><input type="number" id="cfd-slurm-cpus" step="1" min="1" max="64" placeholder="1"></div>
+                <div class="form-field"><label>CPUs / task</label><input type="number" id="cfd-slurm-cpus" step="1" min="1" max="64" placeholder="1"></div>
                 <div class="form-field"><label>Partition</label><input type="text" id="cfd-slurm-partition" placeholder="cpu"></div>
                 <div class="form-field"><label>QoS</label><input type="text" id="cfd-slurm-qos" placeholder="cu_hpc"></div>
                 <div class="form-field"><label>Walltime</label><input type="text" id="cfd-slurm-time" placeholder="auto"></div>
-                <div class="form-field"><label>Mem / Core</label><input type="text" id="cfd-slurm-mem" placeholder="2G"></div>
-                <div class="form-field" style="grid-column:span 2;"><label>Exclude Nodes</label><input type="text" id="cfd-slurm-exclude" placeholder="cpu-dx360m4-[01-02]"></div>
+                <div class="form-field"><label>Mem / core</label><input type="text" id="cfd-slurm-mem" placeholder="2G"></div>
+                <div class="form-field" style="grid-column:span 2;"><label>Exclude nodes</label><input type="text" id="cfd-slurm-exclude" placeholder="cpu-dx360m4-[01-02]"></div>
               </div>
               <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">
                 <div class="form-field"><label>OpenFOAM bashrc</label><input type="text" id="cfd-slurm-source" placeholder="$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc"></div>
@@ -934,20 +901,29 @@
               </div>
             </div>
           </div>
+          <div class="action-bar">
+            <div class="action-bar-lead">
+              <label for="cfd-single-case-name">Case name</label>
+              <input type="text" id="cfd-single-case-name" value="rw26_single">
+            </div>
+            <button class="btn" id="btn-cfd-save-study">Save study</button>
+            <button class="btn" id="btn-cfd-build-single" title="Generate the OpenFOAM case under runs/">Generate locally</button>
+            <button class="btn btn-primary" id="btn-cfd-submit-single" title="Upload and submit this wing as one CFD job">Run on cluster</button>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- ==================== TAB 3: OPTIMIZATION & LAUNCHER ==================== -->
+    <!-- ==================== OPTIMIZATION & LAUNCHER ==================== -->
     <section class="tab-pane" id="tab-launcher">
       <div class="split-even">
         <!-- Left: Design Space Bounds + Sobol Feasibility -->
         <div class="panel">
           <div class="panel-header">
-            <h3>Design Space Bounds &amp; Feasibility Pre-Check</h3>
+            <h3>Design variables</h3>
             <div class="toolbar-row">
-              <button class="btn btn-secondary btn-xs" id="btn-open-json-editor-2">Edit Study JSON</button>
-              <button class="btn btn-primary btn-xs" id="btn-check-feasibility">Check Bounds (128 Sobol)</button>
+              <button class="btn btn-xs" id="btn-open-json-editor-2">Edit study JSON</button>
+              <button class="btn btn-xs" id="btn-check-feasibility" title="Sample 128 designs and count how many pass the rules">Check bounds</button>
             </div>
           </div>
           <div class="panel-body">
@@ -955,9 +931,9 @@
             <div class="toolbar-row" style="margin-bottom:8px; justify-content:space-between;">
               <div class="toolbar-row" style="flex:1;">
                 <select id="bounds-add-var-select" style="flex:1; max-width:240px;"></select>
-                <button class="btn btn-xs" id="btn-bounds-add-var">+ Add Variable</button>
+                <button class="btn btn-xs" id="btn-bounds-add-var">+ Add variable</button>
               </div>
-              <button class="btn btn-primary btn-xs" id="btn-bounds-save" title="Save updated bounds, CFD & optimization settings into active study JSON">Save Study</button>
+              <button class="btn btn-xs" id="btn-bounds-save" title="Save updated bounds, CFD & optimization settings into active study JSON">Save study</button>
             </div>
             <table class="data-table">
               <thead>
@@ -968,18 +944,18 @@
 
             <!-- Active CFD Summary Pill (Single source of truth in Tab 2: CFD Setup) -->
             <div class="cfd-summary-pill" id="launcher-cfd-summary-pill">
-              <span id="launcher-cfd-summary-text" class="mono">CFD: fast · 20 m/s · slip · 16 cores · auto domain</span>
-              <button class="btn btn-secondary btn-xs" id="btn-goto-cfd-setup">Edit in CFD Setup &rarr;</button>
+              <span id="launcher-cfd-summary-text">CFD: fast · 20 m/s · slip · 16 cores · auto domain</span>
+              <button class="btn btn-xs" id="btn-goto-cfd-setup">Edit in CFD setup</button>
             </div>
 
             <!-- Optimizer Quality Gates -->
             <details class="accordion" style="margin-top:10px;">
-              <summary>Optimizer Feasibility &amp; Convergence Gates</summary>
+              <summary>Optimizer feasibility &amp; convergence gates</summary>
               <div class="accordion-body">
                 <div class="mini-grid-3">
-                  <div class="form-field"><label>Min Downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
-                  <div class="form-field"><label>Max Drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
-                  <div class="form-field"><label>Max Std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>
+                  <div class="form-field"><label>Min downforce (N)</label><input type="number" id="opt-min-df" step="5" min="0"></div>
+                  <div class="form-field"><label>Max drift (%)</label><input type="number" id="opt-max-drift" step="0.2" min="0.1"></div>
+                  <div class="form-field"><label>Max std (%)</label><input type="number" id="opt-max-std" step="0.5" min="0.5"></div>
                 </div>
               </div>
             </details>
@@ -989,26 +965,25 @@
         <!-- Right: Overnight Optimization + 1D Sweep Launchers -->
         <div class="panel">
           <div class="panel-header">
-            <h3>HPC / Local Execution Launcher</h3>
-            <span class="badge badge-info">Default: Detached Overnight on HPC</span>
+            <h3>Launch</h3>
+            <span class="muted">Runs detached on the cluster by default</span>
           </div>
           <div class="panel-body">
             <div class="card">
               <h4>
-                <span>Multi-Objective Optimization (Stage 1 &rarr; Stage 2)</span>
-                <span class="badge badge-valid">Resumable SQLite</span>
+                <span>Multi-objective optimization (stage 1 &rarr; stage 2)</span>
+                <span class="muted" style="font-weight:400;">Can be stopped and resumed</span>
               </h4>
               <div class="form-grid">
                 <div class="form-field">
-                  <label>Run Name (under runs/)</label>
+                  <label>Run name (under runs/)</label>
                   <input type="text" id="opt-out-name" value="rw26_studio_opt">
                 </div>
                 <div class="form-field">
-                  <label>Execution Mode</label>
+                  <label>Execution mode</label>
                   <select id="opt-mode">
-                    <option value="remote_detached" selected>Detached on HPC (Recommended)</option>
-                    <option value="local_ssh">Optimizer on this computer &rarr; SSH SLURM</option>
-                    <option value="local_run">Local Machine Only</option>
+                    <option value="remote_detached" selected>On the cluster, detached (recommended)</option>
+                    <option value="local_run">Local machine only</option>
                   </select>
                 </div>
                 <div class="form-field">
@@ -1019,48 +994,47 @@
                     <option value="optuna">Optuna TPE</option>
                     <option value="scipy">SciPy RBF surrogate</option>
                   </select>
-                  <span class="field-hint">Auto picks BoTorch qLogNEHVI (on the cluster, inside the Apptainer image),
-                    then Optuna TPE, then SciPy, whichever runs where the optimizer runs.</span>
+                  <span class="field-hint">Auto uses BoTorch if it is available where the optimizer runs, then Optuna, then SciPy.</span>
                   <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; margin-top:4px;">
-                    <button type="button" class="btn btn-secondary btn-xs" id="btn-check-sampler">Check which method runs</button>
+                    <button type="button" class="btn btn-xs" id="btn-check-sampler">Check which method runs</button>
                     <span id="opt-sampler-status" class="field-hint"></span>
                   </div>
                 </div>
                 <div class="form-field">
-                  <label>Max Concurrent SLURM Slots</label>
+                  <label>Max concurrent SLURM slots</label>
                   <input type="number" id="opt-max-conc" value="4" min="1" max="16">
                 </div>
                 <div class="form-field">
-                  <label>Sobol Warmup Trials</label>
+                  <label>Sobol warmup trials</label>
                   <input type="number" id="opt-warmup" value="16" min="4" max="64">
-                  <span class="field-hint">Space-filling initial CFD points before BO (~1.5–2x variables; powers of 2 like 8 or 16).</span>
+                  <span class="field-hint">First trials, spread evenly. About 1.5–2 times the number of variables; use 8 or 16.</span>
                 </div>
                 <div class="form-field">
-                  <label>Total Stage 1 CFD Trials</label>
+                  <label>Total stage 1 CFD trials</label>
                   <input type="number" id="opt-n-trials" value="48" min="6" max="200">
-                  <span class="field-hint">Includes Sobol warmup + active optimization trials at explore fidelity.</span>
+                  <span class="field-hint">Includes the warmup trials.</span>
                 </div>
               </div>
-              <div style="margin-top:9px; display:flex; flex-direction:column; gap:5px;">
+              <div style="margin-top:14px; display:flex; flex-direction:column; gap:10px;">
                 <label class="muted">
                   <input type="checkbox" id="opt-verify" checked>
-                  <strong>Stage 2 Verify (fast &rarr; standard)</strong> — Re-runs top-K Pareto winners on finer mesh (<span class="mono">reconstruct: latest</span>) &amp; checks Spearman &rho;.
+                  <span><strong>Verify on a finer mesh (stage 2)</strong><br>Re-runs the best Pareto designs and checks that the ranking holds.</span>
                 </label>
                 <label class="muted">
                   <input type="checkbox" id="opt-multipoint" checked>
-                  <strong>Multi-Point (DRS / Dive)</strong> — Rear Wing DRS-open drag reduction % or Front Wing <span class="mono">-10 mm / +1°</span> braking-dive stall check.
+                  <span><strong>Check off-design attitudes</strong><br>Rear wing: drag with DRS open. Front wing: 10 mm lower and 1° nose-down under braking.</span>
                 </label>
               </div>
               <div class="toolbar-row" style="margin-top:10px; justify-content:flex-end;">
-                <button class="btn btn-primary" id="btn-start-optimize">Start Optimization</button>
+                <button class="btn btn-primary" id="btn-start-optimize">Start optimization</button>
               </div>
             </div>
 
             <div class="card">
-              <h4>1D Parameter Sweep (Fidelity &amp; Stall Check)</h4>
+              <h4>1D parameter sweep (fidelity &amp; stall check)</h4>
               <div class="form-grid">
                 <div class="form-field">
-                  <label>Sweep Name</label>
+                  <label>Sweep name</label>
                   <input type="text" id="sweep-out-name" value="sweep_flap2_fast">
                 </div>
                 <div class="form-field">
@@ -1072,12 +1046,12 @@
                   <input type="text" id="sweep-values" value="44,50,56,62,68">
                 </div>
                 <div class="form-field">
-                  <label>Target &amp; Fidelity</label>
+                  <label>Target &amp; fidelity</label>
                   <div class="toolbar-row">
                     <select id="sweep-target" style="flex:1;">
-                      <option value="remote_hpc" selected>HPC SLURM (SSH)</option>
-                      <option value="local_only">Build Locally Only</option>
-                      <option value="local_run">Run Locally</option>
+                      <option value="remote_hpc" selected>Cluster (SLURM)</option>
+                      <option value="local_only">Build locally only</option>
+                      <option value="local_run">Run locally</option>
                     </select>
                     <select id="sweep-fidelity">
                       <option value="fast" selected>fast</option>
@@ -1088,13 +1062,13 @@
                 </div>
               </div>
               <div class="toolbar-row" style="margin-top:9px; justify-content:flex-end;">
-                <button class="btn btn-primary" id="btn-start-sweep">Launch 1D Sweep</button>
+                <button class="btn" id="btn-start-sweep">Start sweep</button>
               </div>
             </div>
 
             <div class="card">
               <h4>
-                <span>Studio Launched Jobs</span>
+                <span>Studio launched jobs</span>
                 <button class="btn btn-xs" id="btn-refresh-jobs">Refresh</button>
               </h4>
               <div id="studio-jobs-list" class="muted">No jobs launched this session.</div>
@@ -1104,14 +1078,106 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 3: PARETO & SWEEPS EXPLORER ==================== -->
+    <!-- ==================== CLUSTER & JOBS (js/cluster_tab.js), ported from RapidFOAM Studio ==================== -->
+    <section class="tab-pane" id="tab-cluster">
+      <div class="cluster-layout">
+        <!-- Cluster Connection Status Card -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>HPC cluster status</h3>
+          </div>
+          <div class="cluster-summary-grid">
+            <div class="metric-card">
+              <div class="metric-label">Target host</div>
+              <div class="metric-value monospace" id="disp-cluster-host">Not configured</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">SSH user</div>
+              <div class="metric-value monospace" id="disp-cluster-user">--</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">SLURM status</div>
+              <div class="metric-value" id="disp-slurm-status">Disconnected</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Remote project path</div>
+              <div class="metric-value small monospace" id="disp-remote-repo">--</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">Code on the cluster</div>
+              <div class="metric-value" id="disp-code-sync">--</div>
+              <div class="metric-label" id="disp-code-version"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SLURM Job Queue Table -->
+        <div class="panel">
+          <div class="panel-header">
+            <h3>SLURM queue</h3>
+            <div class="toolbar-row">
+              <button class="btn btn-ghost btn-xs" id="btn-refresh-queue">Refresh queue</button>
+            </div>
+          </div>
+          <div class="qos-usage" id="qos-usage" hidden></div>
+          <div class="table-responsive">
+            <table class="data-table" id="slurm-queue-table">
+              <thead>
+                <tr>
+                  <th>Job ID</th>
+                  <th>Job name</th>
+                  <th>Partition</th>
+                  <th>Status</th>
+                  <th>Cores · memory</th>
+                  <th>Elapsed</th>
+                  <th>Time limit</th>
+                  <th>Node / waiting for</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="slurm-queue-tbody">
+                <tr><td colspan="9" class="empty-cell">Connect to the cluster to see its queue.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Free capacity per node, by cores and by memory -->
+        <div class="panel" id="node-capacity-panel">
+          <div class="panel-header">
+            <h3>Free capacity by node</h3>
+            <span class="panel-note" id="node-capacity-note">Memory is what SLURM has not yet given to jobs</span>
+          </div>
+          <div class="node-fit" id="node-fit" hidden></div>
+          <div class="table-responsive">
+            <table class="data-table" id="node-capacity-table">
+              <thead>
+                <tr>
+                  <th>Node</th>
+                  <th>Free cores</th>
+                  <th>Free memory</th>
+                  <th>Speed in your runs</th>
+                  <th>This case</th>
+                </tr>
+              </thead>
+              <tbody id="node-capacity-tbody">
+                <tr><td colspan="5" class="empty-cell">Connect to the cluster to see free capacity.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ==================== PARETO & SWEEPS EXPLORER ==================== -->
     <section class="tab-pane" id="tab-pareto">
       <!-- Sticky Single-Row Telemetry & Quick Trial Switcher Bar -->
       <div class="panel telemetry-sticky-bar">
         <div class="panel-header" style="flex-wrap:nowrap; gap:10px;">
           <div class="toolbar-row" style="flex-wrap:nowrap; min-width:0; gap:6px;">
             <select id="run-selector" style="min-width:190px; max-width:255px;"></select>
-            <button class="btn btn-ghost btn-xs" id="btn-refresh-runs" title="Refresh runs list">&#x21BB;</button>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-runs" title="Refresh runs list">Refresh</button>
             <button class="btn btn-xs" id="btn-toggle-live-sync" title="Auto-refresh run & SLURM queue every 5s">
               <span class="live-dot" id="live-sync-dot"></span>
               <span id="live-sync-text">Live</span>
@@ -1120,26 +1186,26 @@
               <button class="seg-btn active" id="btn-chart-pareto">Pareto</button>
               <button class="seg-btn" id="btn-chart-sweep">Sweep</button>
             </div>
-            <button class="btn btn-secondary btn-xs" id="btn-export-run-csv" title="Download all trials as CSV">CSV</button>
-            <button class="btn btn-primary btn-xs" id="btn-export-aero-report" title="Generate printable FSAE Aero Design Report (HTML/PDF)">Report</button>
+            <button class="btn btn-xs" id="btn-export-run-csv" title="Download all trials as CSV">Export CSV</button>
+            <button class="btn btn-xs" id="btn-export-aero-report" title="Generate printable FSAE Aero Design Report (HTML/PDF)">Report</button>
           </div>
           <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0; gap:5px;">
             <button class="btn btn-xs" id="btn-trial-prev" title="Previous trial (←)">&lsaquo;</button>
-            <select id="trial-quick-select" style="min-width:155px; max-width:205px; padding:3px 7px; font-size:11px;"></select>
+            <select id="trial-quick-select" style="min-width:155px; max-width:205px;"></select>
             <button class="btn btn-xs" id="btn-trial-next" title="Next trial (→)">&rsaquo;</button>
-            <button class="btn btn-xs btn-secondary" id="btn-trial-best-j" title="Jump to Best Lap-Time J winner">Best J</button>
-            <span class="muted" style="margin-left:4px;" title="0.5 = Skidpad · 2.0 = Autocross · 3.0 = Endurance"><strong class="mono">k</strong></span>
+            <button class="btn btn-xs" id="btn-trial-best-j" title="Jump to Best Lap-Time J winner">Best J</button>
+            <label class="muted" for="lap-k-slider" title="Lap-time score J = downforce − k × drag. 0.5 = skidpad, 2.0 = autocross, 3.0 = endurance">Drag weight k</label>
             <input type="range" id="lap-k-slider" min="0.5" max="4.0" step="0.1" value="2.0" style="width:68px;">
-            <span class="mono" id="lap-k-value" style="color:var(--accent-cyan); min-width:22px; font-size:11.5px;">2.0</span>
+            <span class="num" id="lap-k-value" style="min-width:22px; font-size:12px;">2.0</span>
           </div>
         </div>
       </div>
 
       <!-- Live Run Progress Strip -->
       <div class="run-progress-strip" id="run-progress-strip" style="display:none;">
-        <div class="toolbar-row" style="justify-content:space-between; margin-bottom:4px;">
-          <span class="mono" style="font-size:11px;" id="run-progress-label">0 / 0 trials complete</span>
-          <span class="muted mono" style="font-size:10.5px;" id="run-failure-summary"></span>
+        <div class="toolbar-row" style="justify-content:space-between;">
+          <span class="num" style="font-size:12px;" id="run-progress-label">0 / 0 trials complete</span>
+          <span class="muted" id="run-failure-summary"></span>
         </div>
         <div class="progress-track">
           <div class="progress-seg seg-ok" id="prog-seg-ok" style="width:0%;"></div>
@@ -1148,27 +1214,27 @@
         </div>
       </div>
 
-      <!-- 6-Card KPI Highlight Strip (mirrors RapidFOAM Tab 3 kpi-grid-6) -->
+      <!-- 6-Card KPI Highlight Strip -->
       <div class="kpi-grid-6">
         <div class="kpi-card">
-          <div class="kpi-title">Peak Downforce</div>
+          <div class="kpi-title">Peak downforce</div>
           <div class="kpi-val" id="run-kpi-df">-- <span class="kpi-unit">N</span></div>
           <div class="kpi-sub" id="run-kpi-df-sub">Awaiting data</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-title">Min Drag</div>
+          <div class="kpi-title">Min drag</div>
           <div class="kpi-val" id="run-kpi-drag">-- <span class="kpi-unit">N</span></div>
           <div class="kpi-sub" id="run-kpi-drag-sub">Feasible range</div>
         </div>
-        <div class="kpi-card highlight">
-          <div class="kpi-title">Peak Efficiency (L/D)</div>
+        <div class="kpi-card">
+          <div class="kpi-title">Peak efficiency (L/D)</div>
           <div class="kpi-val" id="run-kpi-ld">--</div>
-          <div class="kpi-sub" id="run-kpi-ld-sub">Lift-to-Drag Ratio</div>
+          <div class="kpi-sub" id="run-kpi-ld-sub">Lift-to-drag ratio</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-title">Best Lap-Time J</div>
+          <div class="kpi-title">Best lap-time J</div>
           <div class="kpi-val" id="run-kpi-j">--</div>
-          <div class="kpi-sub" id="run-kpi-j-sub">DF - k·Drag</div>
+          <div class="kpi-sub" id="run-kpi-j-sub">DF - k·drag</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-title">Feasible / Pareto</div>
@@ -1176,7 +1242,7 @@
           <div class="kpi-sub" id="run-kpi-pareto-sub">Pareto front: 0</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-title">Cluster Queue</div>
+          <div class="kpi-title">Cluster queue</div>
           <div class="kpi-val" id="run-kpi-slurm">0</div>
           <div class="kpi-sub" id="run-kpi-slurm-sub">Disconnected</div>
         </div>
@@ -1186,11 +1252,11 @@
       <div class="telemetry-hero-grid">
         <div class="panel">
           <div class="panel-header">
-            <h3 id="main-chart-title">Pareto Frontier &amp; Iso-Lap-Time Contours</h3>
-            <span class="muted mono" id="fidelity-corr-text"></span>
+            <h3 id="main-chart-title">Pareto frontier &amp; iso-lap-time contours</h3>
+            <span class="muted" id="fidelity-corr-text"></span>
           </div>
           <div class="panel-body">
-            <div class="chart-wrap-lg">
+            <div class="chart-wrap-lg chart-wrap-fill">
               <canvas id="main-pareto-chart"></canvas>
             </div>
           </div>
@@ -1198,12 +1264,12 @@
 
         <div class="panel">
           <div class="panel-header" style="flex-wrap:nowrap;">
-            <h3 id="inspector-title" style="overflow:hidden; text-overflow:ellipsis;">Trial Inspector</h3>
+            <h3 id="inspector-title" style="overflow:hidden; text-overflow:ellipsis;">Trial</h3>
             <div class="toolbar-row" style="flex-wrap:nowrap; flex-shrink:0; gap:4px;">
-              <button class="btn btn-xs" id="btn-inspect-load-designer" disabled title="Load trial parameters into Tab 1 Wing Builder">Designer</button>
+              <button class="btn btn-xs" id="btn-inspect-load-designer" disabled title="Load this trial into the wing designer">Open in designer</button>
               <button class="btn btn-xs" id="btn-inspect-cad-zip" disabled title="Download watertight CAD .zip for this trial">CAD</button>
-              <button class="btn btn-xs" id="btn-inspect-pin" disabled title="Pin this trial as a permanent baseline bookmark">★ Pin</button>
-              <button class="btn btn-primary btn-xs" id="btn-inspect-add-compare" disabled>+ Compare</button>
+              <button class="btn btn-xs" id="btn-inspect-pin" disabled title="Pin this trial as a permanent baseline bookmark">Pin</button>
+              <button class="btn btn-xs" id="btn-inspect-add-compare" disabled>Compare</button>
             </div>
           </div>
           <div class="panel-body" id="trial-inspector-body">
@@ -1218,12 +1284,12 @@
       <div class="panel" id="pcp-panel">
         <div class="panel-header" style="flex-wrap:nowrap;">
           <div class="toolbar-row" style="gap:8px;">
-            <h3>Design Space Parallel Coordinates</h3>
-            <span class="muted">Drag vertically on any axis to brush &amp; cross-filter Pareto / Trials</span>
+            <h3>Design space parallel coordinates</h3>
+            <span class="muted">Drag vertically on any axis to brush &amp; cross-filter Pareto / trials</span>
           </div>
           <div class="toolbar-row" style="flex-shrink:0;">
-            <span class="badge badge-info" id="pcp-match-badge">All trials</span>
-            <button class="btn btn-ghost btn-xs" id="btn-pcp-clear" style="display:none;">Clear Brushes</button>
+            <span class="muted" id="pcp-match-badge">All trials</span>
+            <button class="btn btn-ghost btn-xs" id="btn-pcp-clear" style="display:none;">Clear brushes</button>
           </div>
         </div>
         <div class="panel-body" style="padding:8px 12px;">
@@ -1233,12 +1299,12 @@
         </div>
       </div>
 
-      <!-- SECTION 2: 2x2 Full-Size Telemetry Charts Grid (mirrors RapidFOAM .charts-grid) -->
+      <!-- SECTION 2: 2x2 Full-Size Telemetry Charts Grid -->
       <div class="telemetry-charts-grid">
         <!-- Card 1: Per-Element Downforce Split -->
         <div class="panel">
           <div class="panel-header">
-            <h3>Per-Element Downforce Split</h3>
+            <h3>Per-element downforce split</h3>
             <span class="muted">Stall diagnostic across elements</span>
           </div>
           <div class="panel-body">
@@ -1257,7 +1323,7 @@
                 <button class="seg-btn" data-amode="sensitivity" title="1D parameter scatter vs objective">Scatter</button>
                 <button class="seg-btn" data-amode="hv" title="2D Hypervolume convergence">HV</button>
               </div>
-              <select id="sens-param-select" style="padding:3px 10px 3px 7px; font-size:11px; min-width:125px;"></select>
+              <select id="sens-param-select" style="min-width:125px;"></select>
             </div>
             <div class="seg-group" id="sens-metric-group">
               <button class="seg-btn active" data-smetric="lap_time_J">J</button>
@@ -1276,8 +1342,8 @@
         <!-- Card 3: Selected Trial — Force Convergence History -->
         <div class="panel">
           <div class="panel-header">
-            <h3>Trial Force History</h3>
-            <span class="muted mono" id="trial-forces-subtitle">Select a trial to view iteration history</span>
+            <h3>Trial force history</h3>
+            <span class="muted" id="trial-forces-subtitle">Select a trial to view iteration history</span>
           </div>
           <div class="panel-body">
             <div class="chart-wrap-md">
@@ -1289,8 +1355,8 @@
         <!-- Card 4: Selected Trial — Equation Residuals (Log Scale) -->
         <div class="panel">
           <div class="panel-header">
-            <h3>Trial Equation Residuals</h3>
-            <span class="muted mono" id="trial-residuals-subtitle">Ux · Uy · Uz · p · k · ω (log scale)</span>
+            <h3>Trial equation residuals</h3>
+            <span class="muted" id="trial-residuals-subtitle">Ux · Uy · Uz · p · k · ω (log scale)</span>
           </div>
           <div class="panel-body">
             <div class="chart-wrap-md">
@@ -1304,7 +1370,7 @@
       <div class="panel" style="flex-shrink:0;">
         <div class="panel-header">
           <div class="toolbar-row">
-            <h3>All Evaluated Trials</h3>
+            <h3>All evaluated trials</h3>
             <div class="archive-filter-group" id="trials-filter-group">
               <button class="filter-pill active" data-tfilter="all">All</button>
               <button class="filter-pill" data-tfilter="running">Running</button>
@@ -1314,9 +1380,9 @@
               <button class="filter-pill" data-tfilter="failed">Failed</button>
             </div>
           </div>
-          <span class="muted mono" id="trials-table-count">0 trials</span>
+          <span class="muted" id="trials-table-count">0 trials</span>
         </div>
-        <div class="panel-body" style="padding:0; max-height:360px; overflow-y:auto;">
+        <div class="panel-body" style="padding:0; max-height:420px;">
           <table class="data-table">
             <thead>
               <tr>
@@ -1336,43 +1402,31 @@
           </table>
         </div>
       </div>
-
-      <!-- SECTION 4: Live HPC SLURM Queue -->
-      <div class="panel" style="flex-shrink:0; margin-bottom:12px;">
-        <div class="panel-header">
-          <h3>Live HPC SLURM Queue</h3>
-          <div class="toolbar-row">
-            <span class="muted" id="slurm-queue-summary">Connect Cluster SSH to monitor live SLURM jobs</span>
-            <button class="btn btn-ghost btn-xs" id="btn-refresh-slurm">Refresh Queue</button>
-          </div>
-        </div>
-        <div class="panel-body" id="slurm-queue-table-wrap"></div>
-      </div>
     </section>
 
-    <!-- ==================== TAB 4: ARCHIVE & COMPARE ==================== -->
+    <!-- ==================== ARCHIVE & COMPARE ==================== -->
     <section class="tab-pane" id="tab-compare">
-      <!-- 4 Summary Stats Cards (mirrors RapidFOAM Tab 4 Archive) -->
+      <!-- 4 Summary Stats Cards -->
       <div class="archive-stats-grid">
         <div class="kpi-card">
-          <div class="kpi-title">Total Runs</div>
+          <div class="kpi-title">Total runs</div>
           <div class="kpi-val" id="arch-kpi-runs">0</div>
-          <div class="kpi-sub" id="arch-kpi-runs-sub">Local &amp; HPC storage</div>
+          <div class="kpi-sub" id="arch-kpi-runs-sub">Local and cluster</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-title">Evaluated Wings</div>
+          <div class="kpi-title">Evaluated wings</div>
           <div class="kpi-val" id="arch-kpi-trials">0</div>
           <div class="kpi-sub">Total CFD trials recorded</div>
         </div>
-        <div class="kpi-card highlight">
-          <div class="kpi-title">Best Downforce</div>
+        <div class="kpi-card">
+          <div class="kpi-title">Best downforce</div>
           <div class="kpi-val" id="arch-kpi-df">-- <span class="kpi-unit">N</span></div>
           <div class="kpi-sub" id="arch-kpi-df-sub">No completed runs yet</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-title">Best Efficiency (L/D)</div>
+          <div class="kpi-title">Best efficiency (L/D)</div>
           <div class="kpi-val" id="arch-kpi-ld">--</div>
-          <div class="kpi-sub" id="arch-kpi-ld-sub">Peak Lift-to-Drag ratio</div>
+          <div class="kpi-sub" id="arch-kpi-ld-sub">Peak lift-to-drag ratio</div>
         </div>
       </div>
 
@@ -1381,14 +1435,14 @@
         <div class="panel-header" style="flex-wrap:nowrap;">
           <div class="toolbar-row" style="flex-wrap:nowrap;">
             <div class="seg-group" id="archive-view-switcher">
-              <button class="seg-btn active" data-apane="arch-pane-runs">Runs Archive</button>
-              <button class="seg-btn" data-apane="arch-pane-studies">Study Presets</button>
-              <button class="seg-btn" data-apane="arch-pane-compare" id="btn-switch-compare-pane">Compare Overlay (0/4)</button>
+              <button class="seg-btn active" data-apane="arch-pane-runs">Runs archive</button>
+              <button class="seg-btn" data-apane="arch-pane-studies">Study presets</button>
+              <button class="seg-btn" data-apane="arch-pane-compare" id="btn-switch-compare-pane">Compare overlay (0/4)</button>
             </div>
-            <span class="badge badge-info" id="archive-count-badge">0 runs</span>
+            <span class="muted" id="archive-count-badge">0 runs</span>
           </div>
           <div class="toolbar-row" style="flex-wrap:nowrap;">
-            <button class="btn btn-ghost btn-xs" id="btn-refresh-archive">Refresh All</button>
+            <button class="btn btn-ghost btn-xs" id="btn-refresh-archive">Refresh all</button>
           </div>
         </div>
       </div>
@@ -1402,10 +1456,10 @@
               <div class="archive-filter-group" id="archive-filter-group">
                 <button class="filter-pill active" data-filter="all">All</button>
                 <button class="filter-pill" data-filter="study">Optimization</button>
-                <button class="filter-pill" data-filter="sweep">1D Sweep</button>
-                <button class="filter-pill" data-filter="case">Single Case</button>
+                <button class="filter-pill" data-filter="sweep">1D sweep</button>
+                <button class="filter-pill" data-filter="case">Single case</button>
                 <button class="filter-pill" data-filter="local">Local</button>
-                <button class="filter-pill" data-filter="hpc">HPC</button>
+                <button class="filter-pill" data-filter="hpc">Cluster</button>
               </div>
             </div>
           </div>
@@ -1413,17 +1467,17 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Run &amp; Type</th>
+                  <th>Run &amp; type</th>
                   <th>Source</th>
                   <th>Status</th>
-                  <th>Trials / Feasible</th>
-                  <th>Best Aero (DF / Drag / L/D)</th>
+                  <th>Trials / feasible</th>
+                  <th>Best aero (DF / drag / L/D)</th>
                   <th>Modified</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="archive-runs-tbody">
-                <tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">Loading runs archive...</td></tr>
+                <tr><td colspan="7" class="empty-cell">Loading runs…</td></tr>
               </tbody>
             </table>
           </div>
@@ -1436,27 +1490,27 @@
           <div class="panel-header">
             <div class="toolbar-row">
               <input type="text" id="studies-search-input" style="width:240px;" placeholder="Search study presets...">
-              <span class="muted">Blueprint configs stored in <span class="mono">studies/*.json</span></span>
+              <span class="muted">Stored in <span class="mono">studies/*.json</span></span>
             </div>
             <div class="toolbar-row">
-              <button class="btn btn-secondary btn-xs" id="btn-archive-open-json">Open JSON Drawer</button>
+              <button class="btn btn-xs" id="btn-archive-open-json">Open JSON drawer</button>
             </div>
           </div>
           <div class="panel-body" style="padding:0;">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Study Name &amp; File</th>
-                  <th>Wing &amp; Elements</th>
-                  <th>Span &amp; Mode</th>
-                  <th>Opt Vars</th>
-                  <th>CFD Setup</th>
-                  <th>Linked Runs</th>
+                  <th>Study name &amp; file</th>
+                  <th>Wing &amp; elements</th>
+                  <th>Span &amp; mode</th>
+                  <th>Opt vars</th>
+                  <th>CFD setup</th>
+                  <th>Linked runs</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="archive-studies-tbody">
-                <tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">Loading study presets...</td></tr>
+                <tr><td colspan="7" class="empty-cell">Loading studies…</td></tr>
               </tbody>
             </table>
           </div>
@@ -1472,12 +1526,12 @@
               <div class="chip-row" id="compare-chips"></div>
             </div>
             <div class="toolbar-row">
-              <button class="btn btn-secondary btn-xs" id="btn-pin-designer-bookmark" title="Save current Tab 1 wing permanently as a baseline bookmark">+ Pin Current Wing</button>
-              <button class="btn btn-xs" id="btn-compare-clear">Clear All</button>
+              <button class="btn btn-xs" id="btn-pin-designer-bookmark" title="Keep the current wing as a baseline to compare against">+ Pin current wing</button>
+              <button class="btn btn-xs" id="btn-compare-clear">Clear all</button>
             </div>
           </div>
           <div class="bookmarks-strip" id="bookmarks-strip">
-            <span class="muted" style="font-size:11px;">Pinned Baselines:</span>
+            <span class="muted" style="font-size:11px;">Pinned baselines:</span>
             <div class="chip-row" id="bookmarks-chips"><span class="muted">None pinned yet</span></div>
           </div>
         </div>
@@ -1485,7 +1539,7 @@
         <div class="split-layout">
           <div class="panel">
             <div class="panel-header">
-              <h3>Overlaid 2D Cross-Sections</h3>
+              <h3>Overlaid 2D cross-sections</h3>
               <span class="muted">Cross-run slot gaps, overlaps &amp; flap angle comparison</span>
             </div>
             <div class="viewport-stage">
@@ -1495,10 +1549,10 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Aerodynamic &amp; Parameter Delta Table</h3>
+              <h3>Aerodynamic &amp; parameter delta table</h3>
             </div>
             <div class="panel-body" id="compare-table-body">
-              <p class="muted">Add 1–4 designs from <strong>Runs Archive</strong>, <strong>Pareto &amp; Sweeps</strong>, <strong>Pinned Baselines</strong>, or <strong>Wing Designer</strong> to overlay and export CAD.</p>
+              <p class="muted">Add 1–4 designs from <strong>Runs archive</strong>, <strong>Pareto &amp; sweeps</strong>, <strong>Pinned baselines</strong>, or <strong>Wing designer</strong> to overlay and export CAD.</p>
             </div>
           </div>
         </div>
@@ -1506,61 +1560,176 @@
     </section>
   </main>
 
-  <!-- Cluster SSH Modal -->
-  <div class="modal-backdrop" id="ssh-modal">
+  <!-- Cluster login (js/cluster_login.js), ported from RapidFOAM Studio -->
+  <div class="modal-backdrop" id="ssh-modal" role="dialog" aria-modal="true" aria-labelledby="ssh-modal-title">
     <div class="modal-box">
       <div class="modal-header">
-        <h3 style="font-family:var(--font-brand);">Cluster SSH Connection</h3>
-        <button class="btn btn-ghost btn-xs" id="btn-close-ssh">&times;</button>
+        <h3 id="ssh-modal-title">Connect to HPC cluster</h3>
+        <button class="btn-close" id="btn-close-ssh-modal" aria-label="Close">✕</button>
       </div>
-      <div class="modal-body">
-        <div class="form-grid">
-          <div class="form-field">
-            <label>Host</label>
-            <input type="text" id="ssh-host" placeholder="escience0.sc.chula.ac.th">
-          </div>
-          <div class="form-field">
-            <label>Port</label>
-            <input type="number" id="ssh-port" value="22">
-          </div>
-          <div class="form-field">
-            <label>Username</label>
-            <input type="text" id="ssh-user" placeholder="tadtapongc">
-          </div>
-          <div class="form-field">
-            <label>Password (or blank for SSH key)</label>
-            <input type="password" id="ssh-pass" placeholder="••••••••" autocomplete="current-password">
-            <span class="muted" id="ssh-saved-pw-hint" style="display:none; color:var(--accent-cyan); font-size:10.5px;">✓ Saved password available — leave blank to use it</span>
+      <div class="modal-body modal-body-scroll">
+        <div class="ssh-profile-bar">
+          <div class="ssh-profile-actions">
+            <button type="button" class="btn btn-outline btn-xs" id="btn-import-cluster-profile"
+                    title="Load a shared club/lab .json cluster profile (no passwords included)">
+              Import profile
+            </button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-export-cluster-profile"
+                    title="Export a credential-free .json profile to share with teammates">
+              Export profile
+            </button>
+            <input type="file" id="ssh-profile-file" accept=".json,application/json" style="display: none;">
           </div>
         </div>
-        <div class="form-field">
-          <label title="Encrypted for your Windows user and kept in .rapidwing_cluster.json (gitignored). Untick and connect to forget it.">
-            <input type="checkbox" id="ssh-save-pass" checked> Remember password on this computer
-          </label>
-        </div>
-        <div class="form-field">
-          <label>SSH Private Key Path (optional)</label>
-          <input type="text" id="ssh-key" placeholder="~/.ssh/id_ed25519">
-        </div>
-        <div class="form-field">
-          <label>Remote RapidWing Path on Cluster</label>
-          <input type="text" id="ssh-remote-root" placeholder="/work/home/<user>/Rapidamente/cfd/RapidWing">
-        </div>
-        <div id="ssh-error" class="muted" style="color:var(--accent-danger);"></div>
+        <p class="text-muted ssh-profile-hint" id="ssh-profile-hint">
+          Paste a cluster hostname (or <code>ssh user@host</code>), or import your team's profile file.
+        </p>
+
+        <form id="ssh-connect-form" onsubmit="return false;">
+          <div class="ssh-grid-2">
+            <div class="form-group">
+              <label for="ssh-host">Cluster address</label>
+              <input type="text" id="ssh-host" class="input" placeholder="cluster.university.edu or ssh user@host" required>
+            </div>
+            <div class="form-group">
+              <label for="ssh-username">Username</label>
+              <input type="text" id="ssh-username" class="input" placeholder="e.g. jdoe" required>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Login method</label>
+            <div class="ssh-auth-tabs" role="tablist" aria-label="SSH login method">
+              <button type="button" class="ssh-auth-tab active" id="btn-auth-tab-password" data-auth-tab="password" role="tab" aria-selected="true">
+                Password
+              </button>
+              <button type="button" class="ssh-auth-tab" id="btn-auth-tab-key" data-auth-tab="key" role="tab" aria-selected="false">
+                Private Key
+              </button>
+            </div>
+          </div>
+
+          <div id="ssh-auth-password-panel">
+            <div class="form-group">
+              <label for="ssh-password">Password</label>
+              <input type="password" id="ssh-password" class="input" placeholder="Enter password (leave blank to reuse saved)">
+              <span class="field-hint" id="ssh-saved-pw-hint" style="display:none;">Saved encrypted password available on this PC</span>
+            </div>
+            <div class="form-group">
+              <label class="checkbox-control">
+                <input type="checkbox" id="ssh-save-pw" checked>
+                <span>Remember password encrypted on this PC</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="ssh-auth-key-panel" style="display: none;">
+            <div class="form-group" id="ssh-key-select-group" style="display: none;">
+              <label for="ssh-key-select">Detected keys in ~/.ssh</label>
+              <select id="ssh-key-select" class="input">
+                <option value="">Choose a detected key…</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="ssh-keypath">Private key file</label>
+              <div class="ssh-key-row">
+                <input type="text" id="ssh-keypath" class="input" placeholder="e.g. ~/.ssh/id_ed25519">
+                <button type="button" class="btn btn-outline btn-xs" id="btn-browse-ssh-key">Browse…</button>
+                <input type="file" id="ssh-key-file" style="display: none;">
+              </div>
+              <span class="field-hint" id="ssh-key-file-badge" style="display: none;"></span>
+            </div>
+            <div class="form-group">
+              <label for="ssh-passphrase">Key passphrase <span class="text-muted">(leave blank if unencrypted)</span></label>
+              <input type="password" id="ssh-passphrase" class="input" placeholder="Optional passphrase for encrypted key">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="checkbox-control">
+              <input type="checkbox" id="ssh-auto-connect" checked>
+              <span>Auto-connect when Studio opens</span>
+            </label>
+          </div>
+
+          <details class="ssh-advanced" id="ssh-advanced-details">
+            <summary>Advanced (port &amp; remote folders)</summary>
+            <div class="ssh-advanced-body">
+              <div class="ssh-grid-2">
+                <div class="form-group">
+                  <label for="ssh-port">SSH port</label>
+                  <input type="number" id="ssh-port" class="input" value="22" min="1" max="65535">
+                </div>
+                <div class="form-group">
+                  <label for="ssh-basepath">Shared club folder (optional)</label>
+                  <input type="text" id="ssh-basepath" class="input" placeholder="e.g. /work/project/team">
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="ssh-programpath">Python environment folder (has .venv, shared by everyone)</label>
+                <input type="text" id="ssh-programpath" class="input" placeholder="Auto: /work/home/&lt;username&gt;/Rapidamente/cfd/RapidWing">
+              </div>
+              <div class="form-group">
+                <label class="checkbox-control">
+                  <input type="checkbox" id="ssh-auto-create" checked>
+                  <span>Create remote workspace folder automatically if missing</span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <div class="ssh-post-connect" id="ssh-post-connect" style="display: none;">
+            <div class="ssh-health-badges" id="ssh-health-badges"></div>
+            <div class="ssh-member-switcher" id="ssh-member-switcher-row" style="display: none;">
+              <label for="ssh-existing-member-select">Member workspace (choose existing or create new)</label>
+              <div class="ssh-key-row">
+                <select id="ssh-existing-member-select" class="input"></select>
+                <input type="text" id="ssh-new-member-input" class="input" placeholder="New member name (e.g. somchai)" style="display: none;">
+                <button type="button" class="btn btn-outline btn-xs" id="btn-switch-member">Switch</button>
+              </div>
+            </div>
+            <div class="ssh-key-upgrade" id="ssh-key-upgrade-row" style="display: none;">
+              <div class="ssh-key-upgrade-text">
+                <strong>Skip typing your password next time</strong>
+                <span>Creates a private key for this laptop only (removable anytime without changing the club password).</span>
+              </div>
+              <button type="button" class="btn btn-outline btn-xs" id="btn-setup-ssh-key">
+                Enable passwordless login
+              </button>
+            </div>
+          </div>
+
+          <div class="alert alert-danger" id="ssh-error-alert" style="display: none;"></div>
+          <div class="alert alert-success" id="ssh-success-alert" style="display: none;"></div>
+        </form>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-danger" id="btn-ssh-disconnect" style="display:none;">Disconnect</button>
-        <button class="btn" id="btn-ssh-cancel">Cancel</button>
-        <button class="btn btn-primary" id="btn-ssh-connect">Connect</button>
+        <button class="btn btn-outline" id="btn-cancel-ssh">Close</button>
+        <button class="btn btn-primary" id="btn-connect-ssh-submit">Connect</button>
       </div>
     </div>
   </div>
 
-  <!-- Remote Log Peek Modal -->
+  <!-- Replacement for window.confirm / window.prompt (js/ui.js) -->
+  <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-box">
+      <div class="modal-header"><h3 id="confirm-modal-title"></h3></div>
+      <div class="modal-body">
+        <p id="confirm-modal-message"></p>
+        <input type="text" id="confirm-modal-input" aria-labelledby="confirm-modal-title">
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="btn-confirm-cancel">Cancel</button>
+        <button class="btn" id="btn-confirm-proceed"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log viewer -->
   <div class="modal-backdrop" id="log-modal">
     <div class="modal-box modal-wide">
       <div class="modal-header">
-        <h3 style="font-family:var(--font-brand);" id="log-modal-title">Remote Log</h3>
+        <h3 id="log-modal-title">Remote log</h3>
         <button class="btn btn-ghost btn-xs" id="btn-close-log">&times;</button>
       </div>
       <div class="modal-body">
@@ -1569,19 +1738,18 @@
     </div>
   </div>
 
-  <!-- RapidFOAM-Style Realtime Slide-Over JSON Drawer -->
+  <!-- Realtime Slide-Over JSON Drawer -->
   <aside class="json-drawer" id="json-drawer" aria-label="Realtime Study JSON Editor">
     <div class="drawer-header">
       <div class="toolbar-row" style="gap:6px; flex-wrap:nowrap; min-width:0; overflow:hidden;">
-        <h4>Realtime JSON</h4>
-        <span class="badge badge-info" id="json-active-file-badge" style="max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">rear_wing_3elem.json</span>
+        <h4>Study JSON</h4>
       </div>
       <div class="drawer-actions">
         <button class="btn btn-ghost btn-xs" id="btn-json-copy" title="Copy JSON to clipboard">Copy</button>
         <button class="btn btn-ghost btn-xs" id="btn-json-format" title="Format JSON (2-space indent)">Format</button>
         <label class="btn btn-ghost btn-xs" for="json-import-file" title="Import .json file">Import</label>
         <input type="file" id="json-import-file" accept=".json" style="display:none;">
-        <button class="btn btn-ghost btn-xs" id="btn-json-download" title="Download .json">DL</button>
+        <button class="btn btn-ghost btn-xs" id="btn-json-download" title="Download .json">Download</button>
         <button class="btn btn-ghost btn-xs" id="btn-close-json" title="Close drawer">&times;</button>
       </div>
     </div>
@@ -1592,10 +1760,10 @@
 
     <div class="json-status-bar ok" id="json-status-bar">
       <div class="toolbar-row" style="gap:6px; min-width:0; flex:1;">
-        <span class="badge badge-valid" id="json-schema-badge">SYNCED</span>
-        <span id="json-status-msg" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">JSON Valid &amp; Live-Synced</span>
+        <span class="badge badge-valid" id="json-schema-badge">Synced</span>
+        <span id="json-status-msg" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Matches the form</span>
       </div>
-      <span class="muted mono" id="json-summary-counts" style="flex-shrink:0;"></span>
+      <span class="muted" id="json-summary-counts" style="flex-shrink:0;"></span>
     </div>
 
     <div class="drawer-footer">
@@ -1607,10 +1775,10 @@
         </div>
       </div>
       <div class="toolbar-row" style="justify-content:space-between;">
-        <button class="btn btn-xs" id="btn-json-sync-hpc" title="Save & upload study JSON to connected HPC cluster">Sync to HPC</button>
+        <button class="btn btn-xs" id="btn-json-sync-hpc" title="Save & upload study JSON to cluster">Send to cluster</button>
         <div class="toolbar-row">
-          <button class="btn btn-secondary btn-xs" id="btn-json-validate">Validate</button>
-          <button class="btn btn-primary btn-xs" id="btn-json-save">Save Study</button>
+          <button class="btn btn-xs" id="btn-json-validate">Validate</button>
+          <button class="btn btn-primary btn-xs" id="btn-json-save">Save study</button>
         </div>
       </div>
     </div>
@@ -1621,19 +1789,19 @@
     <div class="cmdk-dialog">
       <div class="cmdk-input-wrap">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-tertiary);"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" class="cmdk-input" id="cmdk-input" placeholder="Jump to tab, study, trial (#20), or action (theme, report, JSON)..." autocomplete="off">
-        <span class="muted mono" style="font-size:10px;">ESC</span>
+        <input type="text" class="cmdk-input" id="cmdk-input" placeholder="Jump to tab, study, trial (#20), or action (report, JSON)..." autocomplete="off">
+        <span class="muted" >Esc</span>
       </div>
       <div class="cmdk-list" id="cmdk-list"></div>
       <div class="cmdk-footer">
-        <span>↑↓ Navigate · ↵ Run · ESC Close</span>
-        <span>RapidWing Studio Command Palette</span>
+        <span>↑↓ to move · Enter to run</span>
       </div>
     </div>
   </div>
 
   <div id="toast-container"></div>
 
+  <script src="js/ui.js"></script>
   <script src="js/designer2d.js"></script>
   <script src="js/viewer3d.js"></script>
   <script src="js/pareto.js"></script>
@@ -1642,6 +1810,8 @@
   <script src="js/cfd_setup.js"></script>
   <script src="js/archive.js"></script>
   <script src="js/studio_ux.js"></script>
+  <script src="js/cluster_login.js"></script>
+  <script src="js/cluster_tab.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -341,11 +343,16 @@ def test_studio_trial_telemetry_forces_residuals_and_log() -> None:
         (rdir / "solverInfo.dat").write_text("\n".join(res_lines) + "\n", encoding="utf-8")
 
         (tmp_case / "log.simpleFoam").write_text("Time = 1\nTime = 20\nEnd\n", encoding="utf-8")
+        (tmp_case / "case_config.json").write_text(
+            '{"domain_faces": {"x_min": {"name": "symmetry", "type": "symmetry"}}}', encoding="utf-8"
+        )
 
         tel = get_trial_telemetry(case_dir=str(tmp_case), source="local")
         assert tel["ok"] is True
         assert len(tel["forces"]["iterations"]) == 20
         assert len(tel["forces"]["downforce_N"]) == 20
+        # Half model: the plotted force is the full wing's, like the recorded trial result.
+        assert tel["forces"]["downforce_N"][-1] == pytest.approx(2 * 90.0)
         assert "Ux" in tel["residuals"]["series"]
         assert "log.simpleFoam" in tel["available_logs"]
 
@@ -510,6 +517,12 @@ class _FakeSSH:
         self.calls.append(kwargs)
         return {"ok": True}
 
+    def run_command(self, cmd, timeout=None):
+        return 0, "", ""
+
+    def ensure_connected(self):
+        return False
+
 
 def _isolate_cluster_config(tmp_path, monkeypatch, rapidfoam_cfg=None):
     import rapidfoam.web.state as rf_state
@@ -580,22 +593,31 @@ class _RecordingSSH(_FakeSSH):
     def __init__(self, reply: str = "") -> None:
         super().__init__()
         self.commands: list[str] = []
+        self.texts: dict[str, str] = {}
+        self.files: dict[str, bytes] = {}
         self.reply = reply
 
     def ensure_remote_dir(self, path):
         pass
 
     def upload_text(self, text, path):
-        pass
+        self.texts[path] = text
+
+    def upload_file(self, local, remote):
+        self.files[remote] = Path(local).read_bytes()
 
     def run_command(self, cmd, timeout=None):
         self.commands.append(cmd)
+        if cmd.startswith("test -d "):
+            return 1, "", ""  # this version of the code is not on the cluster yet
         return 0, self.reply or "12345\n", ""
 
 
 def _connected_cluster(monkeypatch, ssh):
+    from rapidwing.web import remote_code
     from rapidwing.web import state as state_mod
 
+    monkeypatch.setattr(remote_code, "_synced", {})
     st = state_mod.studio_state
     monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: True))
     monkeypatch.setattr(st, "get_ssh_client", lambda: ssh)
@@ -648,3 +670,533 @@ def test_remote_sweep_script_is_valid_python_and_asks_the_queue(monkeypatch) -> 
     script = ssh.commands[-1].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     ast.parse(script)
     assert "active_slurm_jobs()" in script and "sweep_trial_state(" in script
+
+
+def test_single_case_and_grid_study_are_generated_on_the_cluster(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from rapidwing.cfd import launch
+    from rapidwing.web.routers import cfd
+
+    monkeypatch.setattr(cfd, "RUNS_DIR", tmp_path / "local")
+    ssh = _RecordingSSH(reply='RapidFOAM output\n[{"job_id": "4711", "case_dir": "/x/case"}]\n')
+    _connected_cluster(monkeypatch, ssh)
+    root = "/work/home/u/RapidWing/runs"
+    wing = {"params": {"flap2.aoa_deg": 50.0}, "airfoil_overrides": {"flap1": "s1223"}, "attitude": "drs_open"}
+
+    single = cfd.cfd_run_single(cfd.SingleCaseRunRequest(out_name="one", submit_hpc=True, **wing))
+    assert single["job_id"] == "4711"
+    assert "/.code/" in ssh.commands[-1]
+    assert ssh.commands[-1].endswith(f"python -m rapidwing.cfd.launch {root}/one/launch.json")
+    cfd.cfd_grid_study(cfd.GridStudyRequest(
+        out_name="g", base_preset="fast", levels=[16, 24], submit_hpc=True, attitude="nominal"
+    ))
+    assert not (tmp_path / "local").exists()  # nothing is generated here
+
+    # The cluster's half, on the specs the Studio sent: same wing, cases built and submitted there.
+    def _run(name):
+        spec = json.loads(ssh.texts[f"{root}/{name}/launch.json"])
+        submitted = []
+        runner = SimpleNamespace(submit=lambda d: submitted.append(d) or SimpleNamespace(job_id=str(len(submitted))))
+        spec["out_dir"] = str(tmp_path / name)
+        cases = launch.launch(spec, runner)
+        assert [c["case_dir"] for c in cases] == submitted
+        assert all((Path(d) / "run.sh").is_file() for d in submitted)
+        return spec, cases
+
+    spec, cases = _run("one")
+    assert len(cases) == 1 and spec["design"]["attitude"] == "drs_open"
+    assert [c["job_id"] for c in _run("g")[1]] == ["1", "2"]
+    with pytest.raises(RuntimeError, match="different wing"):
+        launch.launch({**spec, "design_hash": "0"})
+
+
+def test_studio_reports_bad_parameters_and_impossible_geometry_as_400() -> None:
+    from fastapi import HTTPException
+
+    from rapidwing.web.routers.cfd import PlanPreviewRequest, cfd_plan_preview
+    from rapidwing.web.routers.designer import DesignPreviewRequest, download_design_zip, preview_design
+
+    typo = {"flap2.aoa": 50.0}
+    assert "flap2.aoa" in preview_design(DesignPreviewRequest(params=typo))["error"]
+    for params in (typo, {"flap1.slot_gap": -0.01}):
+        for call in (
+            lambda p: download_design_zip(DesignPreviewRequest(params=p)),
+            lambda p: cfd_plan_preview(PlanPreviewRequest(params=p)),
+        ):
+            with pytest.raises(HTTPException) as err:
+                call(params)
+            assert err.value.status_code == 400
+
+
+def test_airfoil_override_reaches_a_multi_station_wing() -> None:
+    from rapidwing.web.routers.designer import DesignPreviewRequest, preview_design
+
+    req = {"study_file": "front_wing_ground.json"}
+    base = preview_design(DesignPreviewRequest(**req))["elements"][0]["contour_zy"]
+    changed = preview_design(DesignPreviewRequest(**req, airfoil_overrides={"mainplane": "e423"}))
+    assert changed["elements"][0]["contour_zy"] != base
+
+
+def test_second_optimizer_on_the_same_run_folder_is_refused(monkeypatch) -> None:
+    from fastapi import HTTPException
+
+    from rapidwing.web import state as state_mod
+    from rapidwing.web.routers.runs import RUNS_DIR, StartOptimizeRequest, start_optimize
+
+    st = state_mod.studio_state
+    monkeypatch.setattr(st, "jobs", {})
+    st.register_job(kind="optimize", study_name="s", out_dir=str(RUNS_DIR / "busy"))
+    with pytest.raises(HTTPException) as err:
+        start_optimize(StartOptimizeRequest(mode="local_run", out_name="busy"))
+    assert err.value.status_code == 409
+
+
+def _http(method: str, path: str, **headers: str) -> tuple[int, dict[str, str], bytes]:
+    """Send one request through the assembled ASGI app (no HTTP client package needed)."""
+    import asyncio
+
+    from rapidwing.web.app import create_app
+
+    sent: list[dict] = []
+
+    incoming = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def _receive() -> dict:
+        if not incoming:
+            await asyncio.Event().wait()  # the client stays connected until the reply is complete
+        return incoming.pop(0)
+
+    async def _send(message: dict) -> None:
+        sent.append(message)
+
+    raw = {"host": "127.0.0.1:8001", **{k.replace("_", "-"): v for k, v in headers.items()}}
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+        "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+        "headers": [(k.encode(), v.encode()) for k, v in raw.items()],
+        "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 8001),
+    }
+    asyncio.run(create_app()(scope, _receive, _send))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return start["status"], {k.decode().lower(): v.decode() for k, v in start["headers"]}, body
+
+
+def test_studio_refuses_requests_from_other_websites() -> None:
+    target = ("DELETE", "/api/runs/local/_pytest_no_such_run")
+    assert _http(*target, host="evil.example:8001")[0] == 403  # DNS rebinding
+    assert _http("GET", "/api/runs/jobs", host="evil.example")[0] == 403
+    assert _http(*target, origin="https://evil.example")[0] == 403
+    assert _http(*target, sec_fetch_site="cross-site")[0] == 403
+
+    # The Studio's own page gets through to the router (which knows no such run).
+    assert _http(*target, origin="http://127.0.0.1:8001", sec_fetch_site="same-origin")[0] == 404
+    status, headers, _ = _http("GET", "/api/runs/jobs", host="localhost:8001")
+    assert (status, headers["x-content-type-options"], headers["referrer-policy"]) == (200, "nosniff", "no-referrer")
+
+
+def test_viewer_libraries_are_served_locally() -> None:
+    _, headers, html = _http("GET", "/")
+    assert headers["cache-control"] == "no-cache"
+    assert b'<script src="http' not in html
+    for name in ("three.min.js", "OrbitControls.js", "STLLoader.js", "chart.umd.min.js"):
+        assert f'src="vendor/{name}"'.encode() in html
+        status, _, body = _http("GET", f"/vendor/{name}")
+        assert status == 200 and len(body) > 1000, name
+
+
+def test_remote_paths_stay_inside_the_rapidwing_folder(monkeypatch) -> None:
+    from fastapi import HTTPException
+
+    from rapidwing.web.routers.cluster import tail_remote_log
+    from rapidwing.web.routers.runs import PullRemoteRunRequest, get_run_detail, pull_remote_run_to_local
+
+    ssh = _RecordingSSH(reply="line\n")
+    _connected_cluster(monkeypatch, ssh)
+    for call in (
+        lambda: tail_remote_log("runs/../../secret"),
+        lambda: tail_remote_log("/work/home/u/RapidWing/../other/log"),
+        lambda: get_run_detail("../other", source="remote"),
+        lambda: pull_remote_run_to_local(PullRemoteRunRequest(name="../other")),
+    ):
+        with pytest.raises(HTTPException) as err:
+            call()
+        assert err.value.status_code == 400
+    assert ssh.commands == []
+    assert tail_remote_log("runs/a/optimizer.log")["path"] == "/work/home/u/RapidWing/runs/a/optimizer.log"
+
+
+def test_studio_frontend_static_contract() -> None:
+    """No build step checks the front end, so catch the breaks that only show up in a browser."""
+    import re
+    from pathlib import Path
+
+    import rapidwing.web.app as web_app
+
+    static = Path(web_app.__file__).parent / "static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    scripts = re.findall(r'<script src="([^"]+)"', html)
+    own = [src.split("?")[0].rsplit("/", 1)[-1] for src in scripts if "vendor/" not in src]
+    # Shared helpers first, the entry point last, and nothing fetched from the internet.
+    assert own[0] == "ui.js" and own[-1] == "app.js"
+    assert not re.findall(r'(?:src|href)="(?:https?:)?//[^"]+\.(?:js|css)', html)
+    assert {p.name for p in (static / "js").glob("*.js")} == set(own)
+
+    js = {p.name: p.read_text(encoding="utf-8") for p in (static / "js").glob("*.js")}
+    everything = html + "".join(js.values())
+    known_ids = set(re.findall(r'\bid="([\w-]+)"', everything)) | set(re.findall(r"\.id = '([\w-]+)'", everything))
+    for name, text in js.items():
+        missing = set(re.findall(r"getElementById\('([\w-]+)'\)", text)) - known_ids
+        assert not missing, f"{name} looks up ids that no page or template defines: {sorted(missing)}"
+        native = re.findall(r"window\.(?:confirm|prompt|alert)\(|(?<![\w.])(?:confirm|prompt|alert)\(", text)
+        assert not native, f"{name} uses a native browser dialog; use showConfirmDialog/showPromptDialog"
+
+
+class _MemberSSH(_RecordingSSH):
+    """A shared account: 11 runs in ana's folder, 12 in bo's, 13 in the RapidWing install."""
+
+    queue = "11|/team/ana/RapidWing/runs/a/case\n12|/team/bo/cases/x\n13|/team/software/RapidWing/runs/old/case\n"
+
+    def connect(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"remote_base_path": kwargs.get("remote_base_path"), "existing_members": ["ana", "bo"]}
+
+    def run_command(self, cmd, timeout=None):
+        self.commands.append(cmd)
+        if cmd.startswith("squeue"):
+            return 0, self.queue, ""
+        return 0, "Submitted batch job 12345\n", ""
+
+    def get_slurm_queue(self):
+        return [{"job_id": i, "name": "case"} for i in ("11", "12", "13", "14")]
+
+
+def _connect_member(tmp_path, monkeypatch, member="Ana", **extra):
+    from rapidwing.web.routers import cluster
+
+    st, cfg_file = _isolate_cluster_config(tmp_path, monkeypatch)
+    ssh = _MemberSSH()
+    _connected_cluster(monkeypatch, ssh)
+    for name, value in (("remote_base_path", ""), ("member_name", ""), ("existing_members", [])):
+        monkeypatch.setattr(st, name, value)  # restored after the test
+    cluster.connect_cluster(cluster.ClusterConnectRequest(
+        host="h", username="team", password="pw", remote_rapidwing_root="/team/software/RapidWing",
+        remote_base_path="/team/", member_name=member, **extra,
+    ))
+    return st, ssh, cfg_file
+
+
+def _run_threads_inline(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from rapidwing.web.routers import runs
+
+    monkeypatch.setattr(
+        runs, "threading", SimpleNamespace(Thread=lambda target, daemon: SimpleNamespace(start=target))
+    )
+
+
+def test_cluster_sweep_is_generated_on_the_cluster(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import runs
+
+    ssh = _MemberSSH()
+    _connected_cluster(monkeypatch, ssh)
+    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path)
+    _run_threads_inline(monkeypatch)
+    answers = {"sweep.exit": "0\n", "sweep_manifest.json": '[{"job_id": "1"}, {"valid": false}]'}
+    run = ssh.run_command
+
+    def _answer(cmd, timeout=None):
+        for name, text in answers.items():
+            if cmd.startswith("cat ") and cmd.endswith(name):
+                return 0, text, ""
+        return run(cmd, timeout)
+
+    monkeypatch.setattr(ssh, "run_command", _answer)
+    req = runs.StartSweepRequest(
+        study_file="rear_wing_3elem.json", param="flap2.aoa_deg", values=[-5.0, 54.0], out_name="s",
+        base_params={"flap1.aoa_deg": 30.0}, target="remote_hpc",
+    )
+    job = runs.start_sweep(req)["job"]
+    assert job["status"] == "completed" and "Submitted 1 of 2" in job["message"]
+    launch = ssh.commands[-1]
+    assert "/.code/" in launch and "'--run', 'slurm'" in launch
+    assert "'--values=-5.0,54.0'" in launch and "'--set=flap1.aoa_deg=30.0'" in launch
+    assert "/work/home/u/RapidWing/runs/s/study_launched.json" in ssh.texts
+    assert not list(tmp_path.iterdir())  # nothing is generated here
+
+    answers["sweep.exit"] = "1\n"
+    assert runs.start_sweep(req)["job"]["status"] == "failed"
+
+
+def test_cluster_python_runs_this_computers_code(tmp_path, monkeypatch) -> None:
+    import os
+    import subprocess
+    import sys
+    import tarfile
+
+    from rapidwing.optimize.store import detect_repo_shas
+    from rapidwing.web import remote_code
+
+    ssh = _RecordingSSH()
+    _connected_cluster(monkeypatch, ssh)
+    code = remote_code.ensure_remote_code(ssh, "/team/ana/RapidWing")
+    assert code.startswith("/team/ana/RapidWing/.code/") and len(ssh.files) == 1
+    n_commands = len(ssh.commands)
+    assert remote_code.ensure_remote_code(ssh, "/team/ana/RapidWing") == code
+    assert len(ssh.commands) == n_commands  # one upload per version
+    assert ssh.commands[-1].endswith(f"ln -sfn {code.rsplit('/', 1)[-1]} /team/ana/RapidWing/.code/current")
+
+    # The copy works on its own: right modules, airfoils and commits, with neither git nor web packages.
+    with tarfile.open(fileobj=io.BytesIO(next(iter(ssh.files.values())))) as tar:
+        tar.extractall(tmp_path, filter="data")
+    assert not list(tmp_path.rglob("web"))
+    script = (
+        "import json, rapidwing, rapidfoam\n"
+        "import rapidwing.cli, rapidwing.optimize.container_worker, rapidfoam.postproc.residuals\n"
+        "from rapidwing.geometry.airfoil import list_airfoils\n"
+        "from rapidwing.optimize.store import detect_repo_shas\n"
+        "print(json.dumps([rapidwing.__file__, rapidfoam.__file__, detect_repo_shas(), len(list_airfoils())]))\n"
+    )
+    path = os.pathsep.join(str(tmp_path / p) for p in ("RapidWing/src", "RapidFOAM/src"))
+    env = {**os.environ, "PYTHONPATH": path}
+    proc = subprocess.run([sys.executable, "-c", script], env=env, cwd=tmp_path, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    rw_file, rf_file, shas, n_airfoils = json.loads(proc.stdout.splitlines()[-1])
+    assert Path(rw_file).is_relative_to(tmp_path) and Path(rf_file).is_relative_to(tmp_path)
+    assert tuple(shas) == detect_repo_shas() and n_airfoils > 0
+
+
+def test_each_member_gets_their_own_cluster_folder(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from rapidwing.web.routers import cluster
+    from rapidwing.web.routers.runs import StartOptimizeRequest, StartSweepRequest, start_optimize, start_sweep
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    assert st.remote_workspace == "/team/ana/RapidWing"
+    assert "mkdir -p /team/ana/RapidWing/runs" in ssh.commands[-1]
+
+    # Runs and code go to the member's folder; only the Python environment is shared.
+    start_optimize(StartOptimizeRequest(out_name="t", verify=False, multipoint=False))
+    assert "/team/ana/RapidWing/runs/t" in ssh.commands[-1] and "/team/software/RapidWing" in ssh.commands[-1]
+    assert "env['PYTHONPATH'] = '/team/ana/RapidWing/.code/" in ssh.commands[-1]
+    monkeypatch.setattr("rapidwing.web.routers.runs.threading.Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    start_sweep(StartSweepRequest(
+        study_file="rear_wing_3elem.json", param="flap2.aoa_deg", values=[50.0], out_name="s", target="remote_hpc",
+    ))
+    assert "'--out', '/team/ana/RapidWing/runs/s'" in ssh.commands[-1]
+    cluster.tail_remote_log("/team/ana/RapidWing/runs/t/optimizer.log")
+    with pytest.raises(Exception, match="outside"):
+        cluster.tail_remote_log("/team/ana/RapidWing/../../bo/secret")
+
+    cluster.switch_member(cluster.SwitchMemberRequest(member_name="bo"))
+    assert st.remote_workspace == "/team/bo/RapidWing"
+    assert st.load_saved_cluster_config()["member_name"] == "bo"
+    assert st.saved_cluster_password("h", "team") == "pw"  # switching keeps the saved login
+    # Blank goes back to the shared folder, where runs from before members existed are.
+    cluster.switch_member(cluster.SwitchMemberRequest(member_name=""))
+    assert st.remote_workspace == "/team/software/RapidWing"
+    for bad in ("software", "../"):
+        with pytest.raises(Exception, match="member name"):
+            cluster.switch_member(cluster.SwitchMemberRequest(member_name=bad))
+
+
+def test_members_cannot_cancel_each_others_jobs(tmp_path, monkeypatch) -> None:
+    from fastapi import HTTPException
+
+    from rapidwing.web.routers import cluster
+
+    _, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    jobs = {j["job_id"]: (j["member"], j["mine"]) for j in cluster.get_slurm_queue()["jobs"]}
+    assert jobs == {"11": ("ana", True), "12": ("bo", False), "13": ("", False), "14": (None, False)}
+
+    cluster.cancel_slurm_job(cluster.CancelJobRequest(job_id="11"))
+    assert ssh.commands[-1] == "scancel 11"
+    for job_id, status in (("12", 403), ("13", 403), ("14", 404)):
+        with pytest.raises(HTTPException) as err:
+            cluster.cancel_slurm_job(cluster.CancelJobRequest(job_id=job_id))
+        assert err.value.status_code == status
+    assert sum(c.startswith("scancel") for c in ssh.commands) == 1
+
+
+_OVERVIEW = """@@RUNNING
+11 cu_hpc cpu=32,mem=64G,node=1,billing=32
+@@PENDING
+JobId=12 QOS=cu_hpc Reason=Priority Partition=cpu NumCPUs=16 TRES=cpu=16,mem=32G,node=1
+@@QOS
+cu_hpc|cpu=192,mem=512G|14-00:00:00
+@@PART
+big
+busy
+@@NODES
+NodeName=big CPUAlloc=8 CPUTot=88 RealMemory=300000 AllocMem=1000 State=MIXED
+NodeName=busy CPUAlloc=88 CPUTot=88 RealMemory=300000 AllocMem=290000 State=ALLOCATED
+"""
+
+
+def test_cluster_resources_for_the_open_study(tmp_path, monkeypatch) -> None:
+    from fastapi import HTTPException
+
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    monkeypatch.setattr(cluster, "RUNS_DIR", tmp_path)
+    monkeypatch.setattr(ssh, "username", "team", raising=False)
+    monkeypatch.setattr(ssh, "run_command", lambda cmd, timeout=None: (0, _OVERVIEW, ""))
+    study = json.loads(Path("studies/rear_wing_3elem.json").read_text(encoding="utf-8"))
+    study["cfd"].update(n_procs=16)
+    study["cfd"].setdefault("slurm", {}).update(qos="cu_hpc", partition="cpu", mem_per_cpu="2G")
+    data = cluster.get_cluster_resources(cluster.DesignPreviewRequest(study_config=study))
+    # The request is what a generated case's run.sh asks for, so it follows the study.
+    assert (data["request"]["cores"], data["request"]["mem_mb"]) == (16, 32768.0)
+    assert data["study_name"] == study["study_name"] and data["request"]["fits_on"] == ["big"]
+    assert data["jobs"]["11"]["cpus"] == 32 and "ahead" in data["jobs"]["12"]["reason"]
+    assert data["usage"]["max_cpus"] == 192
+
+    study["cfd"]["slurm"]["qos"] = "x; rm -rf ~"  # never reaches the remote shell
+    with pytest.raises(HTTPException, match="qos"):
+        cluster.get_cluster_resources(cluster.DesignPreviewRequest(study_config=study))
+    monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: False))
+    assert cluster.get_cluster_resources(cluster.DesignPreviewRequest()) == {"connected": False}
+
+
+def test_node_speeds_cover_every_run_layout(tmp_path) -> None:
+    from rapidwing.cfd.cluster_resources import node_speeds
+
+    def _case(path, host, sec_per_iter):
+        path.mkdir(parents=True)
+        (path / "log.checkMesh").write_text("    cells:            1000000\n", encoding="utf-8")
+        steps = "".join(f"Time = {i}\n\nExecutionTime = {i * sec_per_iter} s\n" for i in range(1, 101))
+        (path / "log.simpleFoam").write_text(f'Host   : "{host}"\nnProcs : 10\n{steps}', encoding="utf-8")
+
+    _case(tmp_path / "single/case", "fast", 1.0)
+    _case(tmp_path / "grid/grid_20", "fast", 1.0)
+    _case(tmp_path / "sweep/p1/case", "fast", 1.0)
+    for i in range(3):
+        _case(tmp_path / f"study/trials/t{i}/case", "slow", 2.0)
+    _case(tmp_path / "other/case", "rare", 1.0)
+    speeds = node_speeds(tmp_path)
+    assert {k: (v["runs"], v["relative"]) for k, v in speeds.items()} == {"fast": (3, 1.0), "slow": (3, 2.0)}
+    assert node_speeds(tmp_path / "missing") == {}
+
+
+def test_auto_connect_only_when_ticked(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch, auto_connect=False)
+    monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: False))
+    assert cluster.auto_connect_cluster() == {"connected": False, "attempted": False}
+    assert len(ssh.calls) == 1
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch, auto_connect=True)
+    monkeypatch.setattr(type(st), "ssh_connected", property(lambda self: False))
+    assert cluster.auto_connect_cluster()["connected"] is True
+    assert ssh.calls[-1]["password"] == "pw" and ssh.calls[-1]["member_name"] == "ana"
+
+    def _offline(**kwargs):
+        raise OSError("no route")
+
+    monkeypatch.setattr(ssh, "connect", _offline)
+    assert cluster.auto_connect_cluster() == {"connected": False, "attempted": True, "reason": "no route"}
+
+
+def test_auto_connect_needs_a_finished_login(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    cfg = st.load_saved_cluster_config()
+    assert cfg["ready"] is True and "password" not in cfg
+    assert cluster.connect_cluster(cluster.ClusterConnectRequest(**cfg))["member_name"] == "ana"
+    assert ssh.calls[-1]["password"] == "pw"
+
+    # A login saved before names existed must show the dialog, so runs don't change folder unnoticed.
+    own = st._read_own_cluster_file()
+    st._write_cluster_file({k: v for k, v in own.items() if k != "member_name"})
+    assert st.load_saved_cluster_config()["ready"] is False
+    # So must a login without a saved password.
+    _connect_member(tmp_path, monkeypatch, save_password=False)
+    assert st.load_saved_cluster_config()["ready"] is False
+
+
+def test_connect_reports_a_missing_rapidwing_install(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch)
+    req = cluster.ClusterConnectRequest(**st.load_saved_cluster_config())
+    assert cluster.connect_cluster(req)["install_ok"] is True
+    assert "test -f /team/software/RapidWing/.venv/bin/activate" in ssh.commands
+    monkeypatch.setattr(ssh, "run_command", lambda cmd, timeout=None: (int(cmd.startswith("test ")), "", ""))
+    res = cluster.connect_cluster(req)
+    assert res["connected"] is True and res["install_ok"] is False
+
+
+def test_key_login_and_passwordless_setup(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, ssh, _ = _connect_member(tmp_path, monkeypatch, auto_connect=True, profile_name="Team")
+    key = str(tmp_path / "id")
+    monkeypatch.setattr(
+        ssh, "setup_passwordless_key", lambda member: {"key_path": key, "display_path": "~/.ssh/id"}, raising=False
+    )
+    assert cluster.setup_key() == {"key_path": key, "display_path": "~/.ssh/id"}
+    cfg = st.load_saved_cluster_config()
+    assert (cfg["key_path"], cfg["ready"], cfg["auto_connect"], cfg["profile_name"]) == (key, True, True, "Team")
+    assert cfg["has_saved_password"] is False
+    assert not {"password", "password_dpapi"} & set(st._read_own_cluster_file())
+
+    # An uploaded key is used for this login only, and a key login never sends the saved password.
+    _, ssh, cfg_file = _connect_member(tmp_path, monkeypatch)
+    cluster.connect_cluster(cluster.ClusterConnectRequest(
+        host="h", username="team", key_data="KEYDATA", passphrase="secret-phrase", save_password=False,
+    ))
+    call = ssh.calls[-1]
+    assert (call["password"], call["key_data"], call["passphrase"]) == (None, "KEYDATA", "secret-phrase")
+    saved = cfg_file.read_text(encoding="utf-8")
+    assert "KEYDATA" not in saved and "secret-phrase" not in saved
+
+
+def test_rapidfoam_key_is_offered_for_the_same_login(tmp_path, monkeypatch) -> None:
+    key = tmp_path / "rapidfoam_ed25519"
+    key.write_text("x", encoding="utf-8")
+    st, _ = _isolate_cluster_config(
+        tmp_path, monkeypatch, rapidfoam_cfg={"host": "h", "username": "u", "key_path": str(key)}
+    )
+    login = {"host": "h", "port": 22, "remote_rapidwing_root": "/r"}
+    st.save_cluster_config(**login, username="u")
+    cfg = st.load_saved_cluster_config()
+    assert cfg["key_path"] == str(key) and cfg["ready"] is False  # offered, not used without a click
+    st.save_cluster_config(**login, username="u", password="pw", save_password=True)
+    assert st.load_saved_cluster_config()["key_path"] == ""  # a saved password wins
+    st.save_cluster_config(**login, username="someone-else")
+    assert st.load_saved_cluster_config()["key_path"] == ""
+    st.save_cluster_config(**login, username="u")
+    key.unlink()
+    assert st.load_saved_cluster_config()["key_path"] == ""
+
+
+def test_importing_a_cluster_profile(tmp_path, monkeypatch) -> None:
+    from rapidwing.web.routers import cluster
+
+    st, _, _ = _connect_member(tmp_path, monkeypatch)
+    profile = {"host": "h", "username": "", "remote_base_path": "/new", "profile_name": "Team"}
+    cluster.save_profile_defaults(cluster.ClusterProfileRequest(**profile))
+    cfg = st.load_saved_cluster_config()
+    assert (cfg["username"], cfg["remote_base_path"], cfg["profile_name"]) == ("team", "/new", "Team")
+    assert cfg["has_saved_password"] is True
+    # A profile for another cluster must not take the saved password along.
+    cluster.save_profile_defaults(cluster.ClusterProfileRequest(**{**profile, "host": "elsewhere"}))
+    cfg = st.load_saved_cluster_config()
+    assert cfg["host"] == "elsewhere" and cfg["has_saved_password"] is False and cfg["ready"] is False
+
+
+def test_member_defaults_come_from_rapidfoam(tmp_path, monkeypatch) -> None:
+    st, _ = _isolate_cluster_config(
+        tmp_path, monkeypatch, rapidfoam_cfg={"host": "h", "remote_base_path": "/team", "member_name": "ana"}
+    )
+    st.save_cluster_config(host="h", port=22, username="u", remote_rapidwing_root="/r")
+    own = st._read_own_cluster_file()
+    st._write_cluster_file({k: v for k, v in own.items() if k not in ("remote_base_path", "member_name")})
+    cfg = st.load_saved_cluster_config()  # a file saved before members existed
+    assert (cfg["remote_base_path"], cfg["member_name"], cfg["ready"]) == ("/team", "ana", False)

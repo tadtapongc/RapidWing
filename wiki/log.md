@@ -1,0 +1,23 @@
+# Wiki log
+
+## [2026-12-22] init | Initialized wiki
+
+## [2026-12-22] auto | Move the knowledge base into the wiki
+
+Split `docs/KNOWLEDGE_BASE.md` into six pages and deleted it, following RapidFOAM's layout. Corrected
+what had gone stale: unknown study keys now warn, Three.js and Chart.js are vendored, and the
+Studio page describes the redesigned dark-only UI and the local-only guard.
+
+## [2026-12-22] auto | Document cluster members
+
+Added the per-member cluster folders, job ownership and auto-connect to the Studio page.
+
+## [2026-12-22] auto | Cluster login ported from RapidFOAM
+
+Rewrote the login part of the Studio page: same dialog and profile file as RapidFOAM Studio, with the
+three differences and the auto-connect rule.
+
+## [2026-12-22] auto | Cluster tab and code on the cluster
+
+Added the Cluster & jobs tab and a "Code on the cluster" section to the Studio page: every cluster
+run is generated there, with code synced from this computer per version.

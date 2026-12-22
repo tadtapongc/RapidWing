@@ -317,3 +317,38 @@ def test_multipoint_resume_reattaches_off_design_jobs(tmp_path: Path) -> None:
     # Orphans were finished in place, not duplicated by a resubmission
     assert len(mp_trials) == len(nominals)
     assert {o.trial_id for o in orphans} <= {r["off_design_trial_id"] for r in reports}
+
+
+@pytest.mark.parametrize(
+    ("ground_mode", "is_wall", "velocity_bc"),
+    [("slip", False, "type slip;"), ("moving", True, "uniform (0 0 -20)"), ("fixed", True, "type noSlip;")],
+)
+def test_2d_case_patches_match_the_mesh(tmp_path: Path, ground_mode: str, is_wall: bool, velocity_bc: str) -> None:
+    geom = build_wing_geometry(StudyConfig.from_json(FRONT_STUDY).build_design())
+    sections = geom.stations[0].elements
+    case = write_2d_openfoam_case(tmp_path, sections, velocity=20.0, ground_mode=ground_mode)
+
+    patches = {"inlet", "outlet", "top", "ground", "frontAndBack", *(s.name for s in sections)}
+    for field in ("U", "p", "k", "omega", "nut"):
+        text = (case / "0" / field).read_text(encoding="utf-8")
+        body = text.split("boundaryField", 1)[1]
+        assert {ln.split()[0] for ln in body.splitlines() if ln.startswith("    ")} == patches, field
+    u_text = (case / "0" / "U").read_text(encoding="utf-8")
+    ground_line = next(ln for ln in u_text.splitlines() if ln.split()[:1] == ["ground"])
+    assert velocity_bc in ground_line
+
+    # Wall functions only work on patches of type wall, which gmshToFoam does not set.
+    change = (case / "system" / "changeDictionaryDict").read_text(encoding="utf-8")
+    assert all(f"{s.name} {{ type wall; }}" in change for s in sections)
+    assert ("ground { type wall; }" in change) is is_wall
+
+
+def test_2d_coefficients_are_read_by_column_name(tmp_path: Path) -> None:
+    from rapidwing.cfd.screen_2d import _read_2d_coefficients
+
+    path = tmp_path / "coefficient.dat"
+    header = "# Force coefficients\n# Time Cd Cd(f) Cd(r) Cl Cl(f) Cl(r) CmPitch\n"
+    path.write_text(header + "1 9 9 9 9 9 9 9\n2 0.1 0.04 0.06 2.5 1 1.5 0.2\n", encoding="utf-8")
+    assert _read_2d_coefficients(path, window=1) == pytest.approx((2.5, 0.1))
+    path.write_text(header, encoding="utf-8")
+    assert _read_2d_coefficients(path) is None

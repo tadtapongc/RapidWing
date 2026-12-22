@@ -9,6 +9,16 @@
  * Plus Run Progress Bar, 6-KPI Strip, and Full-Width Filterable/Sortable Trials Table.
  */
 
+function isActiveState(st) {
+  return ['RUNNING', 'SUBMITTED', 'PENDING'].includes(String(st || '').toUpperCase());
+}
+
+/** COMPLETED -> Completed, NODE_FAIL -> Node fail */
+function stateLabel(st) {
+  const t = String(st || 'unknown').replace(/_/g, ' ').toLowerCase();
+  return t[0].toUpperCase() + t.slice(1);
+}
+
 class ParetoExplorer {
   constructor(onSelectTrial) {
     this.onSelectTrial = onSelectTrial;
@@ -35,11 +45,10 @@ class ParetoExplorer {
   }
 
   _chartPalette() {
-    const isLight = document.body.classList.contains('light-theme');
     return {
-      text: isLight ? '#334155' : '#cbd5e1',
-      tick: isLight ? '#475569' : '#94a3b8',
-      grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.1)',
+      text: themeColor('--text-secondary'),
+      tick: themeColor('--text-tertiary'),
+      grid: themeColor('--border-subtle'),
     };
   }
 
@@ -190,8 +199,8 @@ class ParetoExplorer {
     const titleEl = document.getElementById('main-chart-title');
     if (titleEl) {
       titleEl.textContent = this.viewMode === 'sweep'
-        ? '1D Parameter Sweep Curves (Downforce, Drag & L/D)'
-        : 'Pareto Frontier & Iso-Lap-Time Contours';
+        ? 'Parameter sweep'
+        : 'Downforce against drag';
     }
   }
 
@@ -296,12 +305,6 @@ class ParetoExplorer {
     }
     this.bestJTrialId = bestJTrial ? bestJTrial.trial_id : null;
     this._syncQuickTrialSelector();
-    const winnerBadge = document.getElementById('lap-winner-badge');
-    if (winnerBadge) {
-      winnerBadge.textContent = bestJTrial
-        ? `Best J: #${bestJTrial.trial_id} (${bestJ.toFixed(1)} | DF ${bestJTrial.downforce_N.toFixed(1)}N)`
-        : 'Best J: --';
-    }
 
     this._updateProgressStrip(trials, feasible);
     this._updateKPIStrip(trials, feasible, bestJTrial, bestJ);
@@ -334,7 +337,7 @@ class ParetoExplorer {
     strip.style.display = 'block';
     const total = trials.length;
     const nOk = feasible.length;
-    const nRun = trials.filter(t => ['RUNNING', 'SUBMITTED', 'PENDING'].includes(String(t.state || '').toUpperCase())).length;
+    const nRun = trials.filter(t => isActiveState(t.state)).length;
     const nFail = Math.max(0, total - nOk - nRun);
 
     document.getElementById('prog-seg-ok').style.width = `${(100 * nOk / total).toFixed(1)}%`;
@@ -345,7 +348,7 @@ class ParetoExplorer {
 
     const reasons = {};
     for (const t of trials) {
-      if (!t.feasible && !['RUNNING', 'SUBMITTED', 'PENDING'].includes(String(t.state || '').toUpperCase())) {
+      if (!t.feasible && !isActiveState(t.state)) {
         const key = String(t.infeasible_reason || t.state || 'failed').split(':')[0].slice(0, 26);
         reasons[key] = (reasons[key] || 0) + 1;
       }
@@ -413,6 +416,7 @@ class ParetoExplorer {
 
   // -------------------- HERO CHART: PARETO / SWEEP --------------------
   _renderParetoMain(trials, bestJTrial) {
+    const pal = this._chartPalette();
     const ctx = document.getElementById('main-pareto-chart');
     if (!ctx || typeof Chart === 'undefined') return;
     if (this.mainChart) this.mainChart.destroy();
@@ -434,13 +438,13 @@ class ParetoExplorer {
     paretoPts.sort((a, b) => a.x - b.x);
     const allFeas = [...explorePts, ...paretoPts, ...verifyPts, ...dimmedPts];
     const datasets = [
-      { label: 'Explore Feasible', data: explorePts, backgroundColor: 'rgba(96, 165, 250, 0.78)', borderColor: '#2563eb', pointRadius: 5 },
-      { label: 'Pareto Frontier', data: paretoPts, showLine: true, fill: false, borderColor: '#ef4444', backgroundColor: '#ef4444', borderWidth: 2, pointRadius: 6 },
-      { label: 'Stage 2 Verified', data: verifyPts, backgroundColor: '#10b981', borderColor: '#065f46', pointStyle: 'rectRot', pointRadius: 7 },
+      { label: 'Feasible', data: explorePts, backgroundColor: themeColor('--text-tertiary'), borderColor: themeColor('--text-tertiary'), pointRadius: 5 },
+      { label: 'Pareto front', data: paretoPts, showLine: true, fill: false, borderColor: SERIES_COLORS[0], backgroundColor: SERIES_COLORS[0], borderWidth: 2, pointRadius: 6 },
+      { label: 'Verified (stage 2)', data: verifyPts, backgroundColor: SERIES_COLORS[1], borderColor: SERIES_COLORS[1], pointStyle: 'rectRot', pointRadius: 7 },
     ];
     if (dimmedPts.length) {
       datasets.unshift({
-        label: 'Filtered Out (Brush)',
+        label: 'Filtered out',
         data: dimmedPts,
         backgroundColor: 'rgba(148, 163, 184, 0.22)',
         borderColor: 'rgba(148, 163, 184, 0.3)',
@@ -453,9 +457,9 @@ class ParetoExplorer {
       const xMax = Math.max(...drs) * 1.1;
       const jBest = bestJTrial.downforce_N - this.lapK * bestJTrial.drag_N;
       datasets.push({
-        label: `Iso-Lap-Time J=${jBest.toFixed(0)} (k=${this.lapK.toFixed(1)})`,
+        label: `Equal lap time J=${jBest.toFixed(0)} (k=${this.lapK.toFixed(1)})`,
         data: [{ x: xMin, y: jBest + this.lapK * xMin }, { x: xMax, y: jBest + this.lapK * xMax }],
-        showLine: true, fill: false, borderColor: '#fbbf24', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0,
+        showLine: true, fill: false, borderColor: themeColor('--text-secondary'), borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointStyle: 'line',
       });
     }
 
@@ -471,7 +475,7 @@ class ParetoExplorer {
           if (raw && raw.trial) this.selectTrialById(raw.trial.trial_id);
         },
         plugins: {
-          legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+          legend: { labels: { color: pal.text, font: { size: 11 }, usePointStyle: true, boxHeight: 7 } },
           tooltip: {
             callbacks: {
               label: (c) => {
@@ -483,20 +487,21 @@ class ParetoExplorer {
           },
         },
         scales: {
-          x: { title: { display: true, text: 'Drag (N) [minimize]', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
-          y: { title: { display: true, text: 'Downforce (N) [maximize]', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
+          x: { title: { display: true, text: 'Drag (N), lower is better', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
+          y: { title: { display: true, text: 'Downforce (N), higher is better', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
         },
       },
     });
   }
 
   _renderSweepMain(trials) {
+    const pal = this._chartPalette();
     const ctx = document.getElementById('main-pareto-chart');
     if (!ctx || typeof Chart === 'undefined') return;
     if (this.mainChart) this.mainChart.destroy();
 
     const pts = trials.filter(t => t.downforce_N != null && t.drag_N != null);
-    const paramLabel = (pts[0] && pts[0].sweep_param) || 'Sweep Value';
+    const paramLabel = (pts[0] && pts[0].sweep_param) || 'Sweep value';
     const labels = pts.map(t => (t.sweep_value != null ? String(t.sweep_value) : `#${t.trial_id}`));
 
     this.mainChart = new Chart(ctx, {
@@ -504,9 +509,9 @@ class ParetoExplorer {
       data: {
         labels,
         datasets: [
-          { label: 'Downforce (N)', data: pts.map(t => t.downforce_N), borderColor: '#38bdf8', backgroundColor: '#38bdf8', yAxisID: 'y', tension: 0.2, pointRadius: 4 },
-          { label: 'Drag (N)', data: pts.map(t => t.drag_N), borderColor: '#f472b6', backgroundColor: '#f472b6', yAxisID: 'y', tension: 0.2, pointRadius: 4 },
-          { label: 'L/D Ratio', data: pts.map(t => t.ld_ratio), borderColor: '#10b981', backgroundColor: '#10b981', borderDash: [5, 3], yAxisID: 'y1', tension: 0.2, pointRadius: 4 },
+          { label: 'Downforce (N)', data: pts.map(t => t.downforce_N), borderColor: DOWNFORCE_COLOR, backgroundColor: DOWNFORCE_COLOR, yAxisID: 'y', tension: 0.2, pointRadius: 4 },
+          { label: 'Drag (N)', data: pts.map(t => t.drag_N), borderColor: DRAG_COLOR, backgroundColor: DRAG_COLOR, yAxisID: 'y', tension: 0.2, pointRadius: 4 },
+          { label: 'L/D ratio', data: pts.map(t => t.ld_ratio), borderColor: LD_COLOR, backgroundColor: LD_COLOR, borderDash: [5, 3], yAxisID: 'y1', tension: 0.2, pointRadius: 4 },
         ],
       },
       options: {
@@ -517,11 +522,11 @@ class ParetoExplorer {
             this.selectTrialById(pts[elems[0].index].trial_id);
           }
         },
-        plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+        plugins: { legend: { labels: { color: pal.text, font: { size: 11 }, usePointStyle: true, boxHeight: 7 } } },
         scales: {
-          x: { title: { display: true, text: paramLabel, color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
-          y: { position: 'left', title: { display: true, text: 'Force (N)', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
-          y1: { position: 'right', title: { display: true, text: 'L/D', color: '#10b981' }, ticks: { color: '#10b981' }, grid: { drawOnChartArea: false } },
+          x: { title: { display: true, text: paramLabel, color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
+          y: { position: 'left', title: { display: true, text: 'Force (N)', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
+          y1: { position: 'right', title: { display: true, text: 'L/D', color: pal.tick }, ticks: { color: pal.tick }, grid: { drawOnChartArea: false } },
         },
       },
     });
@@ -608,7 +613,6 @@ class ParetoExplorer {
     });
 
     const linesG = document.createElementNS(ns, 'g');
-    const isLight = document.body.classList.contains('light-theme');
     for (const t of ordered) {
       const match = this._passesPcpBrushes(t);
       if (match) matchedCount++;
@@ -629,23 +633,23 @@ class ParetoExplorer {
       poly.setAttribute('class', 'pcp-line');
       poly.setAttribute('points', pts.join(' '));
       if (!match) {
-        poly.setAttribute('stroke', isLight ? '#cbd5e1' : '#334155');
+        poly.setAttribute('stroke', themeColor('--border-hover'));
         poly.setAttribute('stroke-width', '1');
         poly.setAttribute('opacity', '0.16');
       } else if (isSel) {
-        poly.setAttribute('stroke', '#f59e0b');
+        poly.setAttribute('stroke', themeColor('--text-primary'));
         poly.setAttribute('stroke-width', '3');
         poly.setAttribute('opacity', '1');
       } else if (isBest) {
-        poly.setAttribute('stroke', '#10b981');
+        poly.setAttribute('stroke', themeColor('--accent-success'));
         poly.setAttribute('stroke-width', '2.5');
         poly.setAttribute('opacity', '0.96');
       } else if (isPar) {
-        poly.setAttribute('stroke', isLight ? '#2563eb' : '#38bdf8');
+        poly.setAttribute('stroke', SERIES_COLORS[0]);
         poly.setAttribute('stroke-width', '1.9');
         poly.setAttribute('opacity', '0.88');
       } else {
-        poly.setAttribute('stroke', isLight ? '#64748b' : '#94a3b8');
+        poly.setAttribute('stroke', themeColor('--text-tertiary'));
         poly.setAttribute('stroke-width', '1.2');
         poly.setAttribute('opacity', hasBrush ? '0.62' : '0.32');
       }
@@ -673,14 +677,14 @@ class ParetoExplorer {
       const line = document.createElementNS(ns, 'line');
       line.setAttribute('x1', x); line.setAttribute('x2', x);
       line.setAttribute('y1', padT); line.setAttribute('y2', H - padB);
-      line.setAttribute('stroke', ax.isOutput ? '#38bdf8' : (isLight ? '#94a3b8' : '#334155'));
+      line.setAttribute('stroke', ax.isOutput ? SERIES_COLORS[0] : themeColor('--border-hover'));
       line.setAttribute('stroke-width', ax.isOutput ? '1.8' : '1.2');
       axesG.appendChild(line);
 
       const lbl = document.createElementNS(ns, 'text');
       lbl.setAttribute('x', x); lbl.setAttribute('y', 14);
       lbl.setAttribute('class', 'pcp-axis-label');
-      if (ax.isOutput) lbl.setAttribute('style', 'fill: var(--accent-cyan);');
+      if (ax.isOutput) lbl.setAttribute('style', 'fill: var(--text-primary);');
       lbl.textContent = ax.label;
       axesG.appendChild(lbl);
 
@@ -764,6 +768,7 @@ class ParetoExplorer {
 
   // -------------------- CARD 1: PER-ELEMENT DOWNFORCE SPLIT --------------------
   _renderPartsSplitChart(feasible) {
+    const pal = this._chartPalette();
     const ctx = document.getElementById('chart-parts-split');
     if (!ctx || typeof Chart === 'undefined') return;
     if (this.partsChart) this.partsChart.destroy();
@@ -772,7 +777,6 @@ class ParetoExplorer {
     const partNames = [...new Set(feasible.flatMap(t => Object.keys(t.parts || {})))].filter(p =>
       feasible.some(t => t.parts && t.parts[p] && t.parts[p].downforce_N != null)
     );
-    const colors = { mainplane: '#38bdf8', flap1: '#34d399', flap2: '#f472b6', flap3: '#fbbf24', endplate: '#a78bfa', footplate: '#fb923c' };
 
     this.partsChart = new Chart(ctx, {
       type: 'bar',
@@ -781,7 +785,10 @@ class ParetoExplorer {
         datasets: partNames.map(p => ({
           label: p,
           data: feasible.map(t => (t.parts && t.parts[p] ? t.parts[p].downforce_N : 0)),
-          backgroundColor: colors[p] || '#60a5fa',
+          backgroundColor: partColor(p),
+          borderColor: themeColor('--bg-surface'),
+          borderWidth: { top: 2 },
+          borderSkipped: false,
         })),
       },
       options: {
@@ -792,10 +799,10 @@ class ParetoExplorer {
             this.selectTrialById(feasible[elems[0].index].trial_id);
           }
         },
-        plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+        plugins: { legend: { labels: { color: pal.text, font: { size: 11 }, usePointStyle: true, boxHeight: 7 } } },
         scales: {
-          x: { stacked: true, ticks: { color: '#94a3b8' }, grid: { display: false } },
-          y: { stacked: true, title: { display: true, text: 'Downforce (N)', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.08)' } },
+          x: { stacked: true, ticks: { color: pal.tick }, grid: { display: false } },
+          y: { stacked: true, title: { display: true, text: 'Downforce (N)', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
         },
       },
     });
@@ -817,8 +824,8 @@ class ParetoExplorer {
           datasets: [{
             label: '2D Hypervolume',
             data: hvTrace.map(p => p.hv),
-            borderColor: '#10b981',
-            backgroundColor: 'rgba(16,185,129,0.18)',
+            borderColor: SERIES_COLORS[0],
+            backgroundColor: 'rgba(51,140,237,0.12)',
             fill: true,
             tension: 0.25,
             pointRadius: 3,
@@ -830,7 +837,7 @@ class ParetoExplorer {
           plugins: { legend: { display: false } },
           scales: {
             x: { title: { display: true, text: 'Trial', color: pal.tick }, ticks: { color: pal.tick }, grid: { display: false } },
-            y: { title: { display: true, text: '2D Hypervolume', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
+            y: { title: { display: true, text: 'Hypervolume', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
           },
         },
       });
@@ -839,7 +846,7 @@ class ParetoExplorer {
 
     const feasible = (this.runData.trials || []).filter(t => t.feasible && t.downforce_N != null && t.drag_N != null);
     const yKey = this.sensMetric;
-    const metricLabels = { lap_time_J: `Lap-Time J (k=${this.lapK.toFixed(1)})`, downforce_N: 'Downforce (N)', drag_N: 'Drag (N)', ld_ratio: 'L/D Ratio' };
+    const metricLabels = { lap_time_J: `Lap-time J (k=${this.lapK.toFixed(1)})`, downforce_N: 'Downforce (N)', drag_N: 'Drag (N)', ld_ratio: 'L/D ratio' };
 
     if (this.analysisMode === 'tornado') {
       const paramKeys = [...new Set(feasible.flatMap(t => Object.keys(t.params || {})))].sort();
@@ -873,9 +880,7 @@ class ParetoExplorer {
           datasets: [{
             label: `Pearson r vs ${metricLabels[yKey] || yKey}`,
             data: corrs.map(c => Number(c.r.toFixed(3))),
-            backgroundColor: corrs.map(c => c.r >= 0 ? 'rgba(16, 185, 129, 0.82)' : 'rgba(239, 68, 68, 0.82)'),
-            borderColor: corrs.map(c => c.r >= 0 ? '#059669' : '#dc2626'),
-            borderWidth: 1,
+            backgroundColor: corrs.map(c => c.r >= 0 ? SERIES_COLORS[0] : SERIES_COLORS[1]),
             borderRadius: 3,
           }],
         },
@@ -906,12 +911,12 @@ class ParetoExplorer {
           scales: {
             x: {
               min: -1, max: 1,
-              title: { display: true, text: `Signed Correlation r vs ${metricLabels[yKey] || yKey} (click bar → scatter)`, color: pal.tick },
+              title: { display: true, text: `Correlation r with ${metricLabels[yKey] || yKey} (click bar → scatter)`, color: pal.tick },
               ticks: { color: pal.tick },
               grid: { color: pal.grid },
             },
             y: {
-              ticks: { color: pal.text, font: { family: 'JetBrains Mono', size: 10.5 } },
+              ticks: { color: pal.text, font: { size: 11 } },
               grid: { display: false },
             },
           },
@@ -936,8 +941,8 @@ class ParetoExplorer {
       type: 'scatter',
       data: {
         datasets: [
-          { label: 'Feasible', data: pts, backgroundColor: 'rgba(56, 189, 248, 0.78)', pointRadius: 5 },
-          { label: 'Pareto', data: pPts, backgroundColor: '#ef4444', pointRadius: 6 },
+          { label: 'Feasible', data: pts, backgroundColor: pal.tick, pointRadius: 5 },
+          { label: 'Pareto', data: pPts, backgroundColor: SERIES_COLORS[0], pointRadius: 6 },
         ],
       },
       options: {
@@ -948,7 +953,7 @@ class ParetoExplorer {
           const raw = this.analysisChart.data.datasets[elems[0].datasetIndex].data[elems[0].index];
           if (raw && raw.trial) this.selectTrialById(raw.trial.trial_id);
         },
-        plugins: { legend: { labels: { color: pal.text, font: { size: 11 } } } },
+        plugins: { legend: { labels: { color: pal.text, font: { size: 11 }, usePointStyle: true, boxHeight: 7 } } },
         scales: {
           x: { title: { display: true, text: pKey || 'Parameter', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
           y: { title: { display: true, text: metricLabels[yKey] || yKey, color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
@@ -959,6 +964,7 @@ class ParetoExplorer {
 
   // -------------------- CARD 3: SELECTED TRIAL FORCE HISTORY --------------------
   _renderTrialForcesChart() {
+    const pal = this._chartPalette();
     const ctx = document.getElementById('chart-trial-forces');
     const sub = document.getElementById('trial-forces-subtitle');
     if (!ctx || typeof Chart === 'undefined') return;
@@ -975,7 +981,7 @@ class ParetoExplorer {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false }, title: { display: true, text: msg, color: '#64748b', font: { size: 11.5 } } },
+          plugins: { legend: { display: false }, title: { display: true, text: msg, color: pal.tick, font: { size: 11.5 } } },
         },
       });
       return;
@@ -988,18 +994,18 @@ class ParetoExplorer {
       data: {
         labels: f.iterations,
         datasets: [
-          { label: 'Downforce (N)', data: f.downforce_N, borderColor: '#38bdf8', borderWidth: 1.8, pointRadius: 0, yAxisID: 'y', tension: 0.1 },
-          { label: 'Drag (N)', data: f.drag_N, borderColor: '#f472b6', borderWidth: 1.6, pointRadius: 0, yAxisID: 'y1', tension: 0.1 },
+          { label: 'Downforce (N)', data: f.downforce_N, borderColor: DOWNFORCE_COLOR, borderWidth: 1.8, pointRadius: 0, yAxisID: 'y', tension: 0.1 },
+          { label: 'Drag (N)', data: f.drag_N, borderColor: DRAG_COLOR, borderWidth: 1.6, pointRadius: 0, yAxisID: 'y1', tension: 0.1 },
         ],
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } },
+        plugins: { legend: { labels: { color: pal.text, font: { size: 11 }, usePointStyle: true, boxHeight: 7 } } },
         scales: {
-          x: { title: { display: true, text: 'Iteration', color: '#94a3b8' }, ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { display: false } },
-          y: { position: 'left', title: { display: true, text: 'Downforce (N)', color: '#38bdf8' }, ticks: { color: '#38bdf8' }, grid: { color: 'rgba(148,163,184,0.08)' } },
-          y1: { position: 'right', title: { display: true, text: 'Drag (N)', color: '#f472b6' }, ticks: { color: '#f472b6' }, grid: { drawOnChartArea: false } },
+          x: { title: { display: true, text: 'Iteration', color: pal.tick }, ticks: { color: pal.tick, maxTicksLimit: 10 }, grid: { display: false } },
+          y: { position: 'left', title: { display: true, text: 'Downforce (N)', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
+          y1: { position: 'right', title: { display: true, text: 'Drag (N)', color: pal.tick }, ticks: { color: pal.tick }, grid: { drawOnChartArea: false } },
         },
       },
     });
@@ -1007,6 +1013,7 @@ class ParetoExplorer {
 
   // -------------------- CARD 4: SELECTED TRIAL EQUATION RESIDUALS --------------------
   _renderTrialResidualsChart() {
+    const pal = this._chartPalette();
     const ctx = document.getElementById('chart-trial-residuals');
     const sub = document.getElementById('trial-residuals-subtitle');
     if (!ctx || typeof Chart === 'undefined') return;
@@ -1024,18 +1031,17 @@ class ParetoExplorer {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false }, title: { display: true, text: msg, color: '#64748b', font: { size: 11.5 } } },
+          plugins: { legend: { display: false }, title: { display: true, text: msg, color: pal.tick, font: { size: 11.5 } } },
         },
       });
       return;
     }
 
     if (sub) sub.textContent = `Trial #${this.selectedTrialId} · ${Object.keys(series).join(' · ')}`;
-    const palette = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#fb923c', '#94a3b8'];
     const datasets = Object.entries(series).map(([k, vals], idx) => ({
       label: k,
       data: vals,
-      borderColor: palette[idx % palette.length],
+      borderColor: SERIES_COLORS[idx % SERIES_COLORS.length],
       borderWidth: 1.5,
       pointRadius: 0,
       tension: 0.1,
@@ -1047,10 +1053,10 @@ class ParetoExplorer {
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 10.5 } } } },
+        plugins: { legend: { labels: { color: pal.text, font: { size: 10.5 }, usePointStyle: true, boxHeight: 7 } } },
         scales: {
-          x: { title: { display: true, text: 'Iteration', color: '#94a3b8' }, ticks: { color: '#94a3b8', maxTicksLimit: 10 }, grid: { display: false } },
-          y: { type: 'logarithmic', title: { display: true, text: 'Initial Residual', color: '#94a3b8' }, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } },
+          x: { title: { display: true, text: 'Iteration', color: pal.tick }, ticks: { color: pal.tick, maxTicksLimit: 10 }, grid: { display: false } },
+          y: { type: 'logarithmic', title: { display: true, text: 'Initial residual', color: pal.tick }, ticks: { color: pal.tick }, grid: { color: pal.grid } },
         },
       },
     });
@@ -1065,11 +1071,11 @@ class ParetoExplorer {
     const hasBrush = Object.keys(this.pcpBrushes).length > 0;
     let list = trials.filter(t => {
       if (hasBrush && !this._passesPcpBrushes(t)) return false;
-      if (this.trialFilter === 'running') return ['RUNNING', 'SUBMITTED', 'PENDING'].includes(String(t.state || '').toUpperCase());
+      if (this.trialFilter === 'running') return isActiveState(t.state);
       if (this.trialFilter === 'pareto') return paretoSet.has(t.trial_id);
       if (this.trialFilter === 'feasible') return Boolean(t.feasible);
       if (this.trialFilter === 'verify') return t.stage === 'verify';
-      if (this.trialFilter === 'failed') return !t.feasible && !['RUNNING', 'SUBMITTED', 'PENDING'].includes(String(t.state || '').toUpperCase());
+      if (this.trialFilter === 'failed') return !t.feasible && !isActiveState(t.state);
       return true;
     });
 
@@ -1089,19 +1095,18 @@ class ParetoExplorer {
     tbody.innerHTML = '';
     for (const t of list) {
       const tr = document.createElement('tr');
-      tr.style.cursor = 'pointer';
-      if (t.trial_id === this.selectedTrialId) tr.style.background = 'rgba(59,130,246,0.16)';
-      else if (t.trial_id === bestId) tr.style.background = 'rgba(16,185,129,0.10)';
+      tr.classList.toggle('row-selected', t.trial_id === this.selectedTrialId);
+      tr.classList.toggle('row-best', t.trial_id === bestId);
       const fmt = (v, d = 1) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '—');
-      const stageTag = t.stage === 'verify' ? ' <span class="badge badge-info" style="padding:1px 4px; font-size:9px;">S2</span>' : '';
-      const pStar = paretoSet.has(t.trial_id) ? '<span style="color:#fbbf24;">★ </span>' : '';
+      const stageTag = t.stage === 'verify' ? ' <span class="spec-chip">Stage 2</span>' : '';
+      const pStar = paretoSet.has(t.trial_id) ? '★ ' : '';
       tr.innerHTML = `
         <td>${pStar}#${t.trial_id}${stageTag}</td>
-        <td>${t.name || ''}${t.sweep_value != null ? ` (${t.sweep_value})` : ''}</td>
-        <td><span class="badge ${t.feasible ? 'badge-valid' : (t.state === 'RUNNING' ? 'badge-warn' : 'badge-invalid')}">${t.state}</span></td>
-        <td style="color:var(--accent-cyan); font-weight:600;">${fmt(t.downforce_N, 1)}</td>
-        <td style="color:#f472b6;">${fmt(t.drag_N, 1)}</td>
-        <td style="color:var(--accent-success);">${fmt(t.ld_ratio, 2)}</td>
+        <td>${esc(t.name || '')}${t.sweep_value != null ? ` (${t.sweep_value})` : ''}</td>
+        <td><span class="badge ${t.feasible ? 'badge-valid' : (isActiveState(t.state) ? 'badge-run' : 'badge-invalid')}">${esc(stateLabel(t.state))}</span></td>
+        <td style="font-weight:600;">${fmt(t.downforce_N, 1)}</td>
+        <td>${fmt(t.drag_N, 1)}</td>
+        <td>${fmt(t.ld_ratio, 2)}</td>
         <td>${fmt(t.cop_z, 3)}</td>
         <td>${fmt(t.downforce_drift_pct, 2)}</td>
         <td>${t.cell_count ? (t.cell_count / 1e6).toFixed(2) + 'M' : '—'}</td>

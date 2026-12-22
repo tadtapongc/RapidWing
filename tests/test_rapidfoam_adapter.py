@@ -65,9 +65,9 @@ def test_build_rapidfoam_config_contract() -> None:
 def test_auto_domain_and_base_cell_constant_across_trials() -> None:
     """Two different wing trials in the same study must share identical domain & base_cell_size."""
     study = StudyConfig.from_json(STUDY_PATH)
-    d_small = study.build_design({"flap1.chord": 0.14, "flap2.chord": 0.12, "flap2.angle_deg": 42.0})
+    d_small = study.build_design({"flap1.chord": 0.14, "flap2.chord": 0.12, "flap2.aoa_deg": 42.0})
     d_large = study.build_design(
-        {"flap1.chord": 0.24, "flap2.chord": 0.20, "flap2.angle_deg": 62.0, "gurney.height_mm": 12.0}
+        {"flap1.chord": 0.24, "flap2.chord": 0.20, "flap2.aoa_deg": 62.0, "gurney.height_mm": 12.0}
     )
 
     cfg_a = build_rapidfoam_config(d_small, study.cfd, fidelity="fast", reconstruct="none")
@@ -499,3 +499,78 @@ def test_ssh_slurm_runner_prunes_the_remote_case() -> None:
     (cmd,) = ssh.commands
     assert cmd == "cd '/work/runs/s/exp 0001' && test -f case_config.json && rm -rf -- constant/polyMesh"
     assert runner.prune(RunHandle(case_dir=Path("x"), job_id="2", backend="ssh_slurm")) == []
+
+
+class _ClusterSSH:
+    """Cluster stand-in: records uploads and answers sbatch / squeue / sacct from fixed replies."""
+
+    def __init__(self, squeue=(0, "", ""), sacct=(0, "", "")) -> None:
+        self.squeue, self.sacct = squeue, sacct
+        self.uploads: list[str] = []
+        self.commands: list[str] = []
+
+    def ensure_remote_dir(self, path: str) -> None:
+        pass
+
+    def upload_file(self, local: Path, remote: str) -> None:
+        self.uploads.append(remote)
+
+    def remote_file_exists(self, path: str) -> bool:
+        return False
+
+    def run_command(self, cmd: str, timeout: float = 30.0):
+        self.commands.append(cmd)
+        if cmd.startswith("squeue"):
+            return self.squeue
+        if cmd.startswith("sacct"):
+            return self.sacct
+        return 0, f"Submitted batch job {len(self.commands)}\n", ""
+
+
+def test_ssh_runner_gives_every_trial_its_own_remote_folder(tmp_path: Path) -> None:
+    from rapidwing.cfd.runner import SshSlurmRunner
+
+    ssh = _ClusterSSH()
+    runner = SshSlurmRunner(ssh, remote_cases_root="/r/study")
+    remote_dirs = []
+    for trial in ("exp_0001_fast", "exp_0002_fast"):
+        case = tmp_path / trial / "case"
+        case.mkdir(parents=True)
+        (case / "run.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+        handle = runner.submit(case)
+        assert runner.reattach(case, handle.job_id).remote_case_dir == handle.remote_case_dir
+        remote_dirs.append(handle.remote_case_dir)
+    assert remote_dirs == ["/r/study/exp_0001_fast/case", "/r/study/exp_0002_fast/case"]
+    assert ssh.uploads == [f"{d}/run.sh" for d in remote_dirs]
+
+
+@pytest.mark.parametrize(
+    ("squeue", "sacct", "expected"),
+    [
+        ((0, "SUSPENDED\n", ""), (0, "", ""), None),
+        # squeue timed out and there is no accounting record: the job may still be running.
+        ((1, "", "slurm_load_jobs error: Socket timed out"), (0, "", ""), None),
+        ((1, "", "slurm_load_jobs error: Socket timed out"), (0, "RUNNING|0:0\n", ""), None),
+        ((1, "", "slurm_load_jobs error: Socket timed out"), (0, "COMPLETED|0:0\n", ""), "COMPLETED"),
+        # squeue answered and the job is gone: judge by the results even without sacct.
+        ((1, "", "slurm_load_jobs error: Invalid job id specified"), (1, "", "no sacct"), "COMPLETED"),
+        ((0, "", ""), (1, "", "no sacct"), "COMPLETED"),
+        ((0, "", ""), (0, "TIMEOUT|0:0\n", ""), "TIMEOUT"),
+    ],
+)
+def test_slurm_poll_only_finishes_when_slurm_says_so(
+    squeue, sacct, expected, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from rapidwing.cfd import runner as runner_mod
+
+    replies = {"squeue": squeue, "sacct": sacct}
+    monkeypatch.setattr(
+        runner_mod.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, *replies[cmd[0]])
+    )
+    local = SlurmRunner().poll(RunHandle(case_dir=tmp_path, job_id="7", backend="slurm"))
+    ssh = runner_mod.SshSlurmRunner(_ClusterSSH(squeue, sacct), remote_cases_root="/r")
+    remote = ssh.poll(ssh.reattach(tmp_path, "7"))
+    assert (local and local.state) == expected
+    assert (remote and remote.state) == expected

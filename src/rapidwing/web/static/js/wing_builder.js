@@ -5,8 +5,6 @@
  * and stays synchronized with Tab 2 Design Space Bounds and the Study JSON Editor.
  */
 
-const WB_COLORS = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#a78bfa'];
-
 function cloneJson(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
@@ -354,14 +352,13 @@ class WingBuilderUI {
 
     const elems = cfg.elements || [];
     const sum = document.getElementById('elements-summary-label');
-    if (sum) sum.textContent = `${elems.length} element${elems.length > 1 ? 's' : ''} · Chord (mm), AoA (°), Gap & Overlap (mm)`;
+    if (sum) sum.textContent = `${elems.length} element${elems.length > 1 ? 's' : ''} `;
 
     elems.forEach((el, idx) => {
-      const color = WB_COLORS[idx % WB_COLORS.length];
+      const color = SERIES_COLORS[idx % SERIES_COLORS.length];
       const afName = typeof el.airfoil === 'string' ? el.airfoil : (el.airfoil?.name || 's1223');
       const card = document.createElement('div');
       card.className = 'elem-card';
-      card.style.borderLeftColor = color;
 
       const chordMm = roundTo(el.chord * 1000, 1);
       const aoaDeg = roundTo(el.aoa_deg, 1);
@@ -374,15 +371,14 @@ class WingBuilderUI {
       card.innerHTML = `
         <div class="elem-card-header">
           <div class="toolbar-row" style="gap:5px; flex-wrap:nowrap; min-width:0; flex:1;">
-            <span style="width:8px; height:8px; border-radius:2px; background:${color}; display:inline-block; flex-shrink:0;"></span>
-            <input type="text" class="elem-name-input" data-role="name" value="${el.name}" title="Element name">
-            <span class="badge badge-info" style="flex-shrink:0;">${idx === 0 ? 'MAIN' : `F${idx}`}</span>
+            <span class="elem-swatch" style="background:${color};"></span>
+            <input type="text" class="elem-name-input" data-role="name" value="${esc(el.name)}" title="Element name">
           </div>
           <div class="toolbar-row" style="gap:4px; flex-wrap:nowrap; flex-shrink:0;">
-            <select data-role="airfoil" style="width:94px; padding:3px 5px; font-size:11px;" title="Airfoil profile">
+            <select data-role="airfoil" style="width:110px;" title="Airfoil profile">
               ${afOptions}
             </select>
-            ${elems.length > 1 ? `<button class="btn btn-danger btn-xs" data-role="delete" title="Delete ${el.name}">&times;</button>` : ''}
+            ${elems.length > 1 ? `<button class="btn btn-danger btn-xs" data-role="delete" title="Delete ${esc(el.name)}">Delete</button>` : ''}
           </div>
         </div>
 
@@ -394,7 +390,7 @@ class WingBuilderUI {
         </div>
 
         <div class="param-slider-row">
-          <span class="param-label" title="Angle of attack relative to freestream (positive = more downforce)">Angle (AoA)</span>
+          <span class="param-label" title="Angle of attack relative to freestream (positive = more downforce)">Angle</span>
           <input type="range" data-role="aoa-s" min="-10" max="78" step="0.5" value="${Math.max(-10, Math.min(78, aoaDeg))}">
           <input type="number" class="slider-num" data-role="aoa-n" min="-30" max="85" step="0.5" value="${aoaDeg}">
           <span class="param-unit">deg</span>
@@ -402,27 +398,27 @@ class WingBuilderUI {
 
         ${idx > 0 ? `
           <div class="param-slider-row">
-            <span class="param-label" title="Minimum Euclidean distance from upstream TE to this flap">Slot Gap</span>
+            <span class="param-label" title="Minimum Euclidean distance from upstream TE to this flap">Slot gap</span>
             <input type="range" data-role="gap-s" min="5" max="35" step="0.5" value="${Math.max(5, Math.min(35, gapMm))}">
             <input type="number" class="slider-num" data-role="gap-n" min="2" max="120" step="0.5" value="${gapMm}">
             <span class="param-unit">mm</span>
           </div>
           <div class="param-slider-row">
-            <span class="param-label" title="Horizontal streamwise overlap between upstream TE and this flap LE (+ = overlap, - = setback)">Slot Overlap</span>
+            <span class="param-label" title="Horizontal streamwise overlap between upstream TE and this flap LE (+ = overlap, - = setback)">Overlap</span>
             <input type="range" data-role="ov-s" min="-20" max="35" step="0.5" value="${Math.max(-20, Math.min(35, ovMm))}">
             <input type="number" class="slider-num" data-role="ov-n" min="-80" max="100" step="0.5" value="${ovMm}">
             <span class="param-unit">mm</span>
           </div>
         ` : ''}
 
-        <div class="mini-grid-2" style="margin-top:5px; padding-top:5px; border-top:1px solid rgba(255,255,255,0.04);">
+        <div class="mini-grid-2" style="margin-top:8px;">
           <div class="toolbar-row" style="justify-content:space-between;">
-            <span class="muted" style="font-size:10.5px;">TE Thick (mm)</span>
-            <input type="number" data-role="te" min="0.5" max="10" step="0.1" value="${el.te_thickness_mm ?? 1.5}" style="width:62px; padding:2px 5px; font-size:11px;">
+            <span class="param-label">TE thickness (mm)</span>
+            <input type="number" data-role="te" min="0.5" max="10" step="0.1" value="${el.te_thickness_mm ?? 1.5}" style="width:68px; padding:4px 7px; text-align:right;">
           </div>
           <div class="toolbar-row" style="justify-content:space-between;">
-            <span class="muted" style="font-size:10.5px;">Min Spar (mm)</span>
-            <input type="number" data-role="spar" min="2" max="50" step="0.5" value="${el.min_spar_thickness_mm ?? 10.0}" style="width:62px; padding:2px 5px; font-size:11px;">
+            <span class="param-label">Min spar (mm)</span>
+            <input type="number" data-role="spar" min="2" max="50" step="0.5" value="${el.min_spar_thickness_mm ?? 10.0}" style="width:68px; padding:4px 7px; text-align:right;">
           </div>
         </div>
       `;
@@ -545,7 +541,7 @@ class WingBuilderUI {
     const stations = cfg.stations || [];
 
     if (!stations.length) {
-      hint.textContent = 'Uniform 2D extrusion (identical profile from centerline to endplate). Click "+ Add Station" or "3D Preset" for taper, twist, sweep, or dihedral.';
+      hint.textContent = 'Uniform 2D extrusion (identical profile from centerline to endplate). Click "Add station" or "3D preset" for taper, twist, sweep, or dihedral.';
       wrap.innerHTML = '';
       return;
     }
@@ -668,25 +664,25 @@ class WingBuilderUI {
     if (!box) return;
     const kbs = cfg.keepout_boxes || [];
     if (!kbs.length) {
-      box.innerHTML = '<span class="muted">No keep-out zones defined. Click "+ Add Keep-Out" for tire, suspension, or chassis clearance envelopes.</span>';
+      box.innerHTML = '<span class="muted">No keep-out zones defined. Click "Add keep-out" for tire, suspension, or chassis clearance envelopes.</span>';
       return;
     }
     box.innerHTML = '';
     kbs.forEach((kb, idx) => {
       const card = document.createElement('div');
-      card.style.cssText = 'padding:7px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-input);';
+      card.className = 'kpi-box';
       card.innerHTML = `
         <div class="toolbar-row" style="justify-content:space-between; margin-bottom:5px;">
-          <span class="mono" style="font-size:11px; color:var(--accent-danger); font-weight:600;">Keep-Out #${idx + 1} (mm)</span>
+          <span style="font-size:12px; font-weight:600;">Keep-out ${idx + 1} (mm)</span>
           <button class="btn btn-danger btn-xs" data-del="1">&times;</button>
         </div>
         <div class="mini-grid-3">
-          <div class="form-field"><label>X Min</label><input type="number" data-side="min" data-ax="0" step="10" value="${roundTo(kb.min[0] * 1000, 1)}"></div>
-          <div class="form-field"><label>Y Min</label><input type="number" data-side="min" data-ax="1" step="10" value="${roundTo(kb.min[1] * 1000, 1)}"></div>
-          <div class="form-field"><label>Z Min</label><input type="number" data-side="min" data-ax="2" step="10" value="${roundTo(kb.min[2] * 1000, 1)}"></div>
-          <div class="form-field"><label>X Max</label><input type="number" data-side="max" data-ax="0" step="10" value="${roundTo(kb.max[0] * 1000, 1)}"></div>
-          <div class="form-field"><label>Y Max</label><input type="number" data-side="max" data-ax="1" step="10" value="${roundTo(kb.max[1] * 1000, 1)}"></div>
-          <div class="form-field"><label>Z Max</label><input type="number" data-side="max" data-ax="2" step="10" value="${roundTo(kb.max[2] * 1000, 1)}"></div>
+          <div class="form-field"><label>X min</label><input type="number" data-side="min" data-ax="0" step="10" value="${roundTo(kb.min[0] * 1000, 1)}"></div>
+          <div class="form-field"><label>Y min</label><input type="number" data-side="min" data-ax="1" step="10" value="${roundTo(kb.min[1] * 1000, 1)}"></div>
+          <div class="form-field"><label>Z min</label><input type="number" data-side="min" data-ax="2" step="10" value="${roundTo(kb.min[2] * 1000, 1)}"></div>
+          <div class="form-field"><label>X max</label><input type="number" data-side="max" data-ax="0" step="10" value="${roundTo(kb.max[0] * 1000, 1)}"></div>
+          <div class="form-field"><label>Y max</label><input type="number" data-side="max" data-ax="1" step="10" value="${roundTo(kb.max[1] * 1000, 1)}"></div>
+          <div class="form-field"><label>Z max</label><input type="number" data-side="max" data-ax="2" step="10" value="${roundTo(kb.max[2] * 1000, 1)}"></div>
         </div>
       `;
       card.querySelectorAll('input').forEach(inp => {
@@ -719,25 +715,25 @@ class WingBuilderUI {
         items.push({ pass: false, title: v.code.replace(/_/g, ' '), detail: v.message });
       });
     } else {
-      items.push({ pass: true, title: 'FSAE Rules Box & Keep-Outs', detail: 'All elements & endplate cleanly inside envelope' });
+      items.push({ pass: true, title: 'Rules box and keep-outs', detail: 'All elements and the endplate are inside' });
       if (m.min_slot_gap_mm != null) {
         items.push({
           pass: true,
-          title: 'Slot Gap Clearance',
+          title: 'Slot gap',
           detail: `Min ${m.min_slot_gap_mm.toFixed(1)} mm (limit ≥ ${((c.min_slot_gap_m ?? 0.008) * 1000).toFixed(1)} mm)`,
         });
       }
       if (m.min_element_clearance_mm != null) {
         items.push({
           pass: true,
-          title: 'Non-Intersection Clearance',
+          title: 'Element clearance',
           detail: `Min ${m.min_element_clearance_mm.toFixed(1)} mm (limit ≥ ${((c.min_element_clearance_m ?? 0.006) * 1000).toFixed(1)} mm)`,
         });
       }
       items.push({
         pass: true,
-        title: 'Trailing Edge & Spar Thickness',
-        detail: `TE ≥ ${(m.min_te_required_mm ?? 1.5).toFixed(1)} mm · Spar & AoA progression OK`,
+        title: 'Trailing edge and spar thickness',
+        detail: `TE ≥ ${(m.min_te_required_mm ?? 1.5).toFixed(1)} mm · spar and angle progression OK`,
       });
     }
 
@@ -745,8 +741,8 @@ class WingBuilderUI {
       <div class="check-item ${it.pass ? 'pass' : 'fail'}">
         <div>
           <span class="check-icon">${it.pass ? '✓' : '✗'}</span>
-          <strong>${it.title}</strong>
-          <div class="muted" style="margin-top:2px;">${it.detail}</div>
+          <strong>${esc(it.title)}</strong>
+          <div class="muted" style="margin-top:2px;">${esc(it.detail)}</div>
         </div>
       </div>
     `).join('');

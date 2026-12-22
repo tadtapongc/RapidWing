@@ -1,5 +1,5 @@
 /**
- * Tab 4: Archive & Compare Controller (Runs Archive + Study Presets + Pinned Bookmarks).
+ * Archive & Compare Controller (Runs Archive + Study Presets + Pinned Bookmarks).
  */
 
 const archiveState = {
@@ -13,7 +13,7 @@ const archiveState = {
 };
 
 function fmtTimeAgo(ts) {
-  if (!ts) return 'Remote HPC';
+  if (!ts) return '—';
   const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
@@ -38,7 +38,7 @@ function switchArchivePane(paneId) {
 
 function updateComparePaneBadge() {
   const btn = document.getElementById('btn-switch-compare-pane');
-  if (btn) btn.textContent = `Compare Overlay (${state.compareList.length}/4)`;
+  if (btn) btn.textContent = `Compare overlay (${state.compareList.length}/4)`;
 }
 
 async function refreshArchiveDashboard() {
@@ -65,7 +65,7 @@ function renderArchiveKPIs() {
   const s = archiveState.summary || {};
   document.getElementById('arch-kpi-runs').textContent = String(s.total_runs ?? 0);
   document.getElementById('arch-kpi-runs-sub').textContent =
-    `${s.local_runs ?? 0} Local · ${s.hpc_runs ?? 0} HPC`;
+    `${s.local_runs ?? 0} local · ${s.hpc_runs ?? 0} on the cluster`;
   document.getElementById('arch-kpi-trials').textContent = String(s.total_trials ?? 0);
 
   const dfEl = document.getElementById('arch-kpi-df');
@@ -85,7 +85,7 @@ function renderArchiveKPIs() {
     ldSub.textContent = s.best_ld_run || 'Peak L/D';
   } else {
     ldEl.textContent = '--';
-    ldSub.textContent = 'Peak Lift-to-Drag ratio';
+    ldSub.textContent = 'Peak lift-to-drag ratio';
   }
 }
 
@@ -112,46 +112,52 @@ function renderRunsArchiveTable() {
   if (badge) badge.textContent = `${filtered.length} run${filtered.length === 1 ? '' : 's'}`;
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:20px;">No runs match this filter. Launch a 1D Sweep or Optimization in Optimization (Tab 3), or connect Cluster SSH to browse HPC runs.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No runs to show. Start one on the Optimization page, or connect to the cluster to see its runs.</td></tr>`;
     return;
   }
 
-  const kindLabel = k => (k === 'study' ? 'OPT' : (k === 'sweep' ? 'SWEEP' : 'CASE'));
+  const kindLabel = k => (k === 'study' ? 'Optimization' : (k === 'sweep' ? 'Sweep' : 'Single case'));
   const statusBadge = st => {
-    if (st === 'completed') return '<span class="badge badge-valid">COMPLETED</span>';
-    if (st === 'solving') return '<span class="badge badge-warn">SOLVING</span>';
-    if (st === 'remote') return '<span class="badge badge-info">HPC REMOTE</span>';
-    if (st === 'failed') return '<span class="badge badge-invalid">FAILED</span>';
-    return '<span class="badge badge-info">GENERATED</span>';
+    if (st === 'completed') return '<span class="badge badge-valid">Completed</span>';
+    if (st === 'solving') return '<span class="badge badge-run">Solving</span>';
+    if (st === 'remote') return '<span class="badge">On cluster</span>';
+    if (st === 'failed') return '<span class="badge badge-invalid">Failed</span>';
+    return '<span class="badge">Generated</span>';
   };
 
   tbody.innerHTML = '';
   filtered.forEach(r => {
     const tr = document.createElement('tr');
     const trialsTxt = r.total_trials != null
-      ? `${r.feasible_trials ?? 0} / ${r.total_trials} valid${r.pareto_count ? ` (${r.pareto_count} Pareto)` : ''}`
-      : 'Open or Pull to inspect';
+      ? `<strong>${r.feasible_trials ?? 0} of ${r.total_trials}</strong>${r.pareto_count ? `<div class="muted">${r.pareto_count} on Pareto front</div>` : ''}`
+      : '<span class="muted">Open or download to see</span>';
     const aeroTxt = r.best_downforce_N != null
-      ? `<span style="color:var(--accent-cyan);">DF ${r.best_downforce_N.toFixed(1)} N</span> · <span style="color:#f472b6;">D ${r.min_drag_N != null ? r.min_drag_N.toFixed(1) : '--'} N</span> · <span style="color:var(--accent-success);">L/D ${r.best_ld_ratio != null ? r.best_ld_ratio.toFixed(2) : '--'}</span>`
+      ? `<div class="spec-chips">
+          <span class="spec-chip">Downforce <b>${r.best_downforce_N.toFixed(1)} N</b></span>
+          <span class="spec-chip">Drag <b>${r.min_drag_N != null ? `${r.min_drag_N.toFixed(1)} N` : '—'}</b></span>
+          <span class="spec-chip">L/D <b>${r.best_ld_ratio != null ? r.best_ld_ratio.toFixed(2) : '—'}</b></span>
+        </div>`
       : '<span class="muted">—</span>';
 
     tr.innerHTML = `
       <td>
-        <strong>${r.name}</strong>
-        <span class="badge badge-info" style="margin-left:5px;">${kindLabel(r.kind)}</span>
+        <div class="cell-stack">
+          <span class="cell-title">${esc(r.name)}</span>
+          <div class="spec-chips"><span class="spec-chip">${kindLabel(r.kind)}</span></div>
+        </div>
       </td>
-      <td><span class="badge ${r.source === 'hpc' ? 'badge-warn' : 'badge-valid'}">${r.source.toUpperCase()}</span></td>
+      <td>${r.source === 'hpc' ? 'Cluster' : 'Local'}</td>
       <td>${statusBadge(r.status)}</td>
       <td>${trialsTxt}</td>
       <td>${aeroTxt}</td>
       <td class="muted">${fmtTimeAgo(r.modified_at)}</td>
       <td>
         <div class="toolbar-row" style="gap:4px; flex-wrap:nowrap;">
-          ${r.kind !== 'case' ? `<button class="btn btn-xs btn-primary" data-act="open" title="Open in Tab 3 Pareto & Sweeps">Open</button>` : ''}
-          ${r.winner ? `<button class="btn btn-xs" data-act="compare" title="Add winning wing to Compare Overlay">+ Compare</button>` : ''}
-          ${r.winner ? `<button class="btn btn-xs" data-act="load" title="Load winning wing into Tab 1 Wing Builder">Load</button>` : ''}
-          ${r.source === 'hpc' ? `<button class="btn btn-xs btn-secondary" data-act="pull" title="Download results to local runs/ for offline browsing">Pull Local</button>` : ''}
-          ${r.source === 'local' ? `<button class="btn btn-xs btn-danger" data-act="delete" title="Delete local run directory">&times;</button>` : ''}
+          ${r.kind !== 'case' ? `<button class="btn btn-xs" data-act="open" title="Open in Pareto & sweeps">Open</button>` : ''}
+          ${r.winner ? `<button class="btn btn-xs" data-act="compare" title="Add winning wing to Compare Overlay">Compare</button>` : ''}
+          ${r.winner ? `<button class="btn btn-xs" data-act="load" title="Load the best wing into the wing designer">Load best</button>` : ''}
+          ${r.source === 'hpc' ? `<button class="btn btn-xs" data-act="pull" title="Download results to local runs/ for offline browsing">Download</button>` : ''}
+          ${r.source === 'local' ? `<button class="btn btn-xs btn-danger" data-act="delete" title="Delete the local run folder">Delete</button>` : ''}
         </div>
       </td>
     `;
@@ -189,13 +195,13 @@ function renderRunsArchiveTable() {
       syncDraftToJsonDrawer();
       requestPreview();
       switchTab('tab-designer');
-      toast(`Loaded winner from "${r.name}" into Wing Builder`, 'ok');
+      toast(`Loaded winner from "${r.name}" into the wing designer`, 'ok');
     });
 
     tr.querySelector('[data-act="pull"]')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      btn.textContent = 'Pulling...';
+      btn.textContent = 'Downloading…';
       try {
         await api('/api/runs/pull-remote', {
           method: 'POST',
@@ -207,12 +213,12 @@ function renderRunsArchiveTable() {
         toast(`Pull failed: ${err.message}`, 'err');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Pull Local';
+        btn.textContent = 'Download';
       }
     });
 
     tr.querySelector('[data-act="delete"]')?.addEventListener('click', async () => {
-      if (!window.confirm(`Permanently delete local run folder "runs/${r.name}"?`)) return;
+      if (!await showConfirmDialog('Delete run?', `The folder runs/${r.name} and all its results are deleted from this computer. This cannot be undone.`, 'Delete')) return;
       try {
         await api(`/api/runs/local/${encodeURIComponent(r.name)}`, { method: 'DELETE' });
         toast(`Deleted local run "${r.name}"`, 'ok');
@@ -236,7 +242,7 @@ function renderStudiesArchiveTable() {
   });
 
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding:18px;">No study presets found.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No studies found.</td></tr>`;
     return;
   }
 
@@ -258,30 +264,31 @@ function renderStudiesArchiveTable() {
     });
     const bestDf = linked.reduce((acc, r) => (r.best_downforce_N != null && (acc == null || r.best_downforce_N > acc) ? r.best_downforce_N : acc), null);
     const linkedTxt = linked.length
-      ? `<span class="badge badge-valid">${linked.length} run${linked.length > 1 ? 's' : ''}${bestDf != null ? ` · ${bestDf.toFixed(0)} N` : ''}</span>`
+      ? `${linked.length} run${linked.length > 1 ? 's' : ''}${bestDf != null ? `<div class="muted">best ${bestDf.toFixed(0)} N</div>` : ''}`
       : '<span class="muted">No runs yet</span>';
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <strong>${s.study_name}</strong>
-        <div class="muted" style="font-size:10.5px;">${s.file}</div>
+        <div class="cell-stack"><span class="cell-title">${esc(s.study_name)}</span><span class="muted">${esc(s.file)}</span></div>
       </td>
       <td>
-        <span class="badge ${s.wing_type === 'front' ? 'badge-warn' : 'badge-info'}">${String(s.wing_type || 'rear').toUpperCase()}</span>
-        <span style="margin-left:5px;">${elems.length} elem (${elems.map(e => typeof e.airfoil === 'string' ? e.airfoil : (e.airfoil?.name || '')).join('/')})</span>
+        <div class="cell-stack">
+          <span>${s.wing_type === 'front' ? 'Front wing' : 'Rear wing'}, ${elems.length} element${elems.length === 1 ? '' : 's'}</span>
+          <div class="spec-chips">${elems.map(e => `<span class="spec-chip">${esc(typeof e.airfoil === 'string' ? e.airfoil : (e.airfoil?.name || ''))}</span>`).join('')}</div>
+        </div>
       </td>
       <td>${spanMm} mm · ${cfg.anchor_mode || 'auto_pack'}</td>
-      <td>${nVars} vars</td>
+      <td>${nVars}</td>
       <td>${cfd.velocity ?? 20} m/s · ${cfd.explore_fidelity || 'fast'} &rarr; ${cfd.verify_fidelity || 'standard'}</td>
       <td>${linkedTxt}</td>
       <td>
         <div class="toolbar-row" style="gap:4px; flex-wrap:nowrap;">
-          <button class="btn btn-xs btn-primary" data-act="open">Designer</button>
+          <button class="btn btn-xs" data-act="open">Open</button>
           <button class="btn btn-xs" data-act="dup" title="Duplicate into a new custom study preset">Duplicate</button>
-          <button class="btn btn-xs" data-act="sync" ${state.sshConnected ? '' : 'disabled'} title="Upload study JSON to HPC cluster">Sync HPC</button>
-          <button class="btn btn-xs" data-act="dl" title="Download study .json">DL</button>
-          ${!isProtected ? `<button class="btn btn-xs btn-danger" data-act="del" title="Delete custom study">&times;</button>` : ''}
+          <button class="btn btn-xs" data-act="sync" ${state.sshConnected ? '' : 'disabled'} title="Upload study JSON to the cluster">Send to cluster</button>
+          <button class="btn btn-xs" data-act="dl" title="Download the study file">Download</button>
+          ${!isProtected ? `<button class="btn btn-xs btn-danger" data-act="del" title="Delete this study file">Delete</button>` : ''}
         </div>
       </td>
     `;
@@ -293,7 +300,7 @@ function renderStudiesArchiveTable() {
 
     tr.querySelector('[data-act="dup"]').addEventListener('click', async () => {
       const defName = s.file.replace(/\.json$/i, '_copy.json');
-      const newFile = window.prompt('Save duplicate study as filename (.json):', defName);
+      const newFile = await showPromptDialog('Duplicate study', 'File name for the copy, saved under studies/.', defName, 'Duplicate');
       if (!newFile) return;
       const cloned = cloneJson(cfg);
       cloned.study_name = newFile.replace(/\.json$/i, '');
@@ -304,7 +311,7 @@ function renderStudiesArchiveTable() {
         });
         await reloadStudiesList(res.file);
         renderStudiesArchiveTable();
-        toast(`Duplicated study -> studies/${res.file}`, 'ok');
+        toast(`Duplicated study to studies/${res.file}`, 'ok');
       } catch (err) {
         toast(`Duplicate failed: ${err.message}`, 'err');
       }
@@ -316,9 +323,9 @@ function renderStudiesArchiveTable() {
           method: 'POST',
           body: JSON.stringify({ filename: s.file }),
         });
-        toast(`Synced to HPC: ${res.remote}`, 'ok');
+        toast(`Sent to the cluster: ${res.remote}`, 'ok');
       } catch (err) {
-        toast(`HPC sync failed: ${err.message}`, 'err');
+        toast(`Sending to the cluster failed: ${err.message}`, 'err');
       }
     });
 
@@ -333,7 +340,7 @@ function renderStudiesArchiveTable() {
     });
 
     tr.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
-      if (!window.confirm(`Delete custom study "${s.file}"?`)) return;
+      if (!await showConfirmDialog('Delete study?', `studies/${s.file} is deleted from disk. This cannot be undone.`, 'Delete')) return;
       try {
         await api(`/api/studies/${encodeURIComponent(s.file)}`, { method: 'DELETE' });
         await reloadStudiesList();
@@ -353,7 +360,7 @@ function renderBookmarksStrip() {
   if (!box) return;
   const list = archiveState.bookmarks || [];
   if (!list.length) {
-    box.innerHTML = '<span class="muted">None pinned yet — click "+ Pin Current Wing" or Pin any compared candidate.</span>';
+    box.innerHTML = '<span class="muted">None pinned yet — use "Pin current wing", or Pin on a compared design.</span>';
     return;
   }
   box.innerHTML = '';
@@ -362,12 +369,12 @@ function renderBookmarksStrip() {
     chip.className = 'bookmark-chip';
     const dfPart = bm.downforce_N != null ? ` (${Number(bm.downforce_N).toFixed(0)}N)` : '';
     chip.innerHTML = `
-      <span>★ ${bm.label}${dfPart}</span>
+      <span>${esc(bm.label)}${dfPart}</span>
       <button data-act="add" title="Add to Compare Overlay">+</button>
       <button class="bm-del" data-act="del" title="Remove bookmark">&times;</button>
     `;
     chip.querySelector('[data-act="add"]').addEventListener('click', () => {
-      addToCompare(`★ ${bm.label}`, bm.params || {}, {
+      addToCompare(bm.label, bm.params || {}, {
         study_file: bm.study_file,
         study_config: bm.study_config,
         downforce_N: bm.downforce_N,
@@ -392,7 +399,7 @@ function renderBookmarksStrip() {
 }
 
 async function pinWingBookmark(cand) {
-  const label = window.prompt('Bookmark label (e.g. 2026_Baseline_RW):', cand.label || 'Baseline Wing');
+  const label = await showPromptDialog('Pin baseline', 'Name for this wing, for example 2026_Baseline_RW.', cand.label || 'Baseline wing', 'Pin');
   if (!label) return;
   try {
     const res = await api('/api/runs/bookmarks', {

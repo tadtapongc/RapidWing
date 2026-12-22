@@ -374,7 +374,9 @@ class OptunaProposer(CandidateProposer):
             for k, lo, hi in zip(codec.keys, codec.lo, codec.hi)
         }
 
-        sampler = self.build_sampler(seed=self.seed + len(history))
+        # Running trials count too: ``history`` does not change while the driver fills several
+        # slots, and the same seed would propose the same design again.
+        sampler = self.build_sampler(seed=self.seed + len(history) + len(running))
         op_study = optuna.create_study(directions=["maximize", "minimize"], sampler=sampler)
 
         for rec in history:
@@ -687,6 +689,10 @@ def describe_sampler(sampler_name: str = "auto", *, container: ContainerEnv | No
     }
 
 
+# Consecutive proposal rounds without a single submitted case before exploration gives up.
+# An empty Sobol search doubles its sample each time, so 8 rounds check thousands of designs.
+_MAX_FRUITLESS_ROUNDS = 8
+
 CaseBuilderFn = Callable[[WingDesign, StudyConfig, Path, str, str], Path]
 EvaluatorFn = Callable[[Path, StudyConfig], TrialResult]
 
@@ -738,6 +744,7 @@ class OptimizationDriver:
         evaluator_fn: EvaluatorFn | None = None,
         container: ContainerEnv | None = None,
     ) -> None:
+        study.check_design_space()
         self.study = study
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -967,8 +974,13 @@ class OptimizationDriver:
     ) -> list[TrialRecord]:
         finished: list[TrialRecord] = []
         done_ids: list[int] = []
-        for tid, (_rec, handle) in active.items():
+        for tid, (rec, handle) in list(active.items()):
             run_res = self.runner.poll(handle)
+            if handle.job_id != rec.job_id:
+                # The runner resubmitted the case (node failure). Store the new job id, or a
+                # restarted optimizer would follow the dead job.
+                rec = self.store.mark_running(tid, case_dir=str(rec.case_dir), job_id=handle.job_id)
+                active[tid] = (rec, handle)
             if run_res is None:
                 continue
             done_ids.append(tid)
@@ -999,6 +1011,7 @@ class OptimizationDriver:
         fidelity = self.study.cfd.explore_fidelity
 
         active = self._recover_orphans("explore")
+        fruitless_rounds = 0
 
         while True:
             if active:
@@ -1051,6 +1064,8 @@ class OptimizationDriver:
                         used = self.warmup_proposer
                         log.warning("%s proposed no valid candidate; falling back to %s", prop.name, used.name)
                         cands = used.propose(self.study, self.codec, history, running, batch_q)
+                        if not cands:
+                            break
                     for params in cands:
                         submitted = self._submit_candidate(
                             params,
@@ -1065,6 +1080,20 @@ class OptimizationDriver:
                             active[rec.trial_id] = (rec, handle)
                     if dispatch == "sync":
                         break
+
+                fruitless_rounds = 0 if active else fruitless_rounds + 1
+                if fruitless_rounds >= _MAX_FRUITLESS_ROUNDS:
+                    rejected = self.store.list_trials(
+                        self.study.study_name, stage="explore", states=("GEO_INFEASIBLE",)
+                    )
+                    reason = (
+                        rejected[-1].infeasible_reason if rejected
+                        else _check_geometry_valid(self.study, {})[1] or "every proposed design was already evaluated"
+                    )
+                    raise RuntimeError(
+                        f"No design could be submitted in {fruitless_rounds} proposal rounds; check the "
+                        f"design_space bounds and constraints. Last rejection: {reason}"
+                    )
 
             if active:
                 time.sleep(self.poll_interval_s)
@@ -1135,7 +1164,6 @@ class OptimizationDriver:
 
         mode: str = "drs" if self.study.wing_type == "rear" else "dive"
         stage_name = f"multipoint_{mode}"
-        ver_fidelity = fidelity or self.study.cfd.verify_fidelity
 
         # Off-design runs an interrupted earlier process left running are polled with the
         # new ones; their provenance lookup below finds them, so they are not resubmitted.
@@ -1182,7 +1210,8 @@ class OptimizationDriver:
                     nom.params,
                     stage=stage_name,
                     mode=mode,
-                    fidelity=ver_fidelity,
+                    # Same mesh as its nominal, so the difference is aerodynamic, not numerical.
+                    fidelity=fidelity or nom.fidelity,
                 )
                 if submitted is not None:
                     rec, handle = submitted

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Iterable, Literal
 
 import numpy as np
 from scipy.interpolate import BSpline
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -662,6 +665,34 @@ class OptimizationConfig:
         }
 
 
+def unknown_study_keys(data: dict[str, Any]) -> list[str]:
+    """Keys of a raw study that ``StudyConfig.from_dict`` ignores, such as a misspelt option.
+
+    Keys starting with ``_`` are comments. The free-form dicts passed on to RapidFOAM
+    (``cfd.mesh_params``, ``cfd.solver``, ...) are not checked here.
+    """
+    found: list[str] = []
+
+    def _check(label: str, raw: Any, cls: type, *aliases: str) -> None:
+        if isinstance(raw, dict):
+            known = {f.name for f in fields(cls)} | set(aliases)
+            found.extend(f"{label}{k}" for k in raw if k not in known and not str(k).startswith("_"))
+
+    _check("", {k: v for k, v in data.items() if k != "station_transforms"}, StudyConfig, "stations")
+    if "station_transforms" in data:
+        found.append("station_transforms")
+    _check("endplate.", data.get("endplate"), EndplateSpec)
+    _check("footplate.", data.get("footplate"), FootplateSpec)
+    _check("constraints.", data.get("constraints"), ConstraintConfig)
+    _check("cfd.", data.get("cfd"), CfdConfig, "ground")
+    _check("optimization.", data.get("optimization"), OptimizationConfig, "batch_size")
+    for i, elem in enumerate(data.get("elements") or []):
+        _check(f"elements[{i}].", elem, ElementSpec)
+    for i, st in enumerate(data.get("stations") or []):
+        _check(f"stations[{i}].", st, StationTransformSpec)
+    return found
+
+
 @dataclass(frozen=True)
 class StudyConfig:
     """Top-level RapidWing study configuration loaded from ``study.json``."""
@@ -724,7 +755,12 @@ class StudyConfig:
 
     @classmethod
     def from_json(cls, path: str | Path) -> StudyConfig:
-        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        study = cls.from_dict(data)
+        unknown = unknown_study_keys(data)
+        if unknown:
+            log.warning("%s: ignored unknown study key(s): %s", Path(path).name, ", ".join(unknown))
+        return study
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize so that ``StudyConfig.from_dict(s.to_dict()) == s`` (e.g. to hand a study to a container)."""
@@ -750,6 +786,33 @@ class StudyConfig:
             out["ride_height_m"] = self.ride_height_m
         return out
 
+    def check_param_names(self, names: Iterable[str]) -> None:
+        """Raise ``ValueError`` for parameter names ``build_design`` would not apply.
+
+        A misspelt name (``flap2.aoa`` for ``flap2.aoa_deg``) would otherwise leave the wing
+        unchanged while the caller, or the optimizer, believes it is varying it.
+        """
+        known = {"gurney.height_mm", "anchor_z", "anchor_y", "ride_height_m"}
+        for idx, elem in enumerate(self.elements):
+            fields = ("aoa_deg", "chord") if idx == 0 else (
+                "aoa_deg", "chord", "chord_ratio", "slot_gap", "slot_overlap"
+            )
+            known.update(f"{elem.name}.{f}" for f in fields)
+        for idx in range(len(self.station_transforms)):
+            known.update(
+                f"station{idx}.{f}" for f in ("aoa_offset_deg", "chord_scale", "z_offset_m", "y_offset_m")
+            )
+        unknown = sorted(set(names) - known)
+        if unknown:
+            raise ValueError(f"Unknown design parameter(s): {', '.join(unknown)}. Valid: {', '.join(sorted(known))}")
+
+    def check_design_space(self) -> None:
+        """Raise ``ValueError`` if ``design_space`` has an unknown parameter or reversed bounds."""
+        self.check_param_names(self.design_space)
+        for key, (lo, hi) in self.design_space.items():
+            if not lo <= hi:
+                raise ValueError(f"design_space {key!r}: lower bound {lo:g} is above upper bound {hi:g}")
+
     def build_design(
         self,
         params: dict[str, float] | None = None,
@@ -759,11 +822,13 @@ class StudyConfig:
         """Instantiate a ``WingDesign`` by applying parameter overrides to study defaults.
 
         Missing design_space parameters default to the midpoint of their bounds.
+        Unknown names in ``params`` raise ``ValueError``.
         """
         resolved: dict[str, float] = {
             k: 0.5 * (lo + hi) for k, (lo, hi) in self.design_space.items()
         }
         if params:
+            self.check_param_names(params)
             resolved.update({k: float(v) for k, v in params.items()})
 
         built_elements: list[ElementSpec] = []
@@ -773,6 +838,9 @@ class StudyConfig:
             chord = resolved.get(f"{prefix}chord", elem.chord)
             if f"{prefix}chord_ratio" in resolved and idx > 0:
                 chord = resolved[f"{prefix}chord_ratio"] * main_chord
+            elif idx > 0 and elem.chord_ratio is not None and f"{prefix}chord" not in resolved:
+                # A flap sized by ratio follows a mainplane chord that differs from the study's.
+                chord = elem.chord * (main_chord / self.elements[0].chord)
             aoa = resolved.get(f"{prefix}aoa_deg", elem.aoa_deg)
             slot_gap = resolved.get(f"{prefix}slot_gap", elem.slot_gap)
             slot_overlap = resolved.get(f"{prefix}slot_overlap", elem.slot_overlap)

@@ -1,5 +1,5 @@
 /**
- * Main controller for RapidWing Studio (4-tab workflow + Cluster SSH + Live SLURM).
+ * Main controller for RapidWing Studio (tabs, study state, cluster connection, live SLURM queue).
  */
 
 const state = {
@@ -80,6 +80,8 @@ function switchTab(tabId) {
   } else if (tabId === 'tab-pareto') {
     refreshRunsList();
     refreshSlurmQueue();
+  } else if (tabId === 'tab-cluster') {
+    onClusterTabActivated();
   } else if (tabId === 'tab-compare') {
     refreshArchiveDashboard();
     if (typeof archiveState !== 'undefined' && archiveState.activePane === 'arch-pane-compare') {
@@ -141,7 +143,8 @@ async function switchStudy(studyFile) {
   const sel = document.getElementById('study-preset-select');
   const prev = state.currentStudy;
   if (prev && prev.file !== studyFile && state.draftDirty) {
-    if (!window.confirm(`"${prev.study_name}" has unsaved changes. Discard them and switch study?`)) {
+    if (!await showConfirmDialog('Discard unsaved changes?',
+      `"${prev.study_name}" has edits that are not saved. Switching to another study loses them.`, 'Discard and switch')) {
       sel.value = prev.file;
       return false;
     }
@@ -264,14 +267,14 @@ async function requestPreview() {
 
     const badge = document.getElementById('rules-status-badge');
     badge.className = `badge ${data.valid ? 'badge-valid' : 'badge-invalid'}`;
-    badge.textContent = data.valid ? 'VALID (FSAE + MESH GATE)' : `INVALID (${(data.violations || []).length})`;
+    badge.textContent = data.valid ? 'Valid' : `Invalid (${(data.violations || []).length})`;
 
     const m = data.metrics || {};
     document.getElementById('rules-metrics-text').textContent =
-      `Min gap: ${m.min_slot_gap_mm != null ? m.min_slot_gap_mm.toFixed(1) : '--'} mm | Min clearance: ${m.min_element_clearance_mm != null ? m.min_element_clearance_mm.toFixed(1) : '--'} mm`;
+      `Smallest gap ${m.min_slot_gap_mm != null ? m.min_slot_gap_mm.toFixed(1) : '--'} mm · clearance ${m.min_element_clearance_mm != null ? m.min_element_clearance_mm.toFixed(1) : '--'} mm`;
 
     const vBox = document.getElementById('rules-violations-box');
-    vBox.innerHTML = (data.violations || []).slice(0, 3).map(v => `<span class="badge badge-invalid" title="${v.message}">${v.code}</span>`).join('');
+    vBox.innerHTML = (data.violations || []).slice(0, 3).map(v => `<span class="badge badge-invalid" title="${esc(v.message)}">${esc(v.code)}</span>`).join('');
 
     if (state.view3D) await refresh3DView();
   } catch (err) {
@@ -312,15 +315,16 @@ function renderPartChips(bundle) {
   bar.style.display = Object.keys(parts).length ? 'block' : 'none';
   list.innerHTML = '';
   for (const [name, p] of Object.entries(parts)) {
-    const hex = '#' + (WING_3D_COLORS[name] || 0x60a5fa).toString(16).padStart(6, '0');
+    const hex = partColor(name);
     const chip = document.createElement('div');
     chip.className = 'stl-chip';
     chip.title = `Click to highlight ${name} (${p.triangles} tris, ${p.volume_cm3} cm³, open=${p.open_edges})`;
     chip.innerHTML = `
       <span class="stl-chip-dot" style="background:${hex};"></span>
-      <span>${name}</span>
-      <span class="muted" style="font-size:10px;">${p.triangles}t</span>
-      <button class="stl-chip-eye" title="Show/Hide">👁</button>
+      <span>${esc(name)}</span>
+      <button class="stl-chip-eye" title="Show or hide" aria-label="Show or hide ${esc(name)}">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
     `;
     chip.addEventListener('click', (e) => {
       if (e.target.classList.contains('stl-chip-eye')) {
@@ -368,7 +372,7 @@ function renderBoundsTable() {
   for (const [k, [lo, hi]] of Object.entries(ds)) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${k}</td>
+      <td>${esc(k)}</td>
       <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="lo" value="${lo}" style="width:92px;"></td>
       <td><input type="number" step="any" data-bound-key="${k}" data-bound-side="hi" value="${hi}" style="width:92px;"></td>
       <td><button class="btn btn-danger btn-xs" data-bound-del="${k}" title="Remove variable from optimization">&times;</button></td>
@@ -437,11 +441,11 @@ async function runFeasibilityCheck() {
     const bar = document.getElementById('feasibility-result-bar');
     bar.style.display = 'block';
     const cls = res.valid_pct >= 70 ? 'badge-valid' : (res.valid_pct >= 40 ? 'badge-warn' : 'badge-invalid');
-    const breakdown = Object.entries(res.violation_breakdown || {}).map(([k, v]) => `${k}: ${v}`).join(' | ');
+    const breakdown = Object.entries(res.violation_breakdown || {}).map(([k, v]) => `${k}: ${v}`).join(' · ');
     bar.innerHTML = `
       <div class="toolbar-row" style="justify-content:space-between;">
-        <span class="badge ${cls}">${res.valid_pct}% Valid (${res.valid_count}/${res.n_samples} Sobol)</span>
-        <span class="muted mono">${breakdown || 'Zero violations across sampled box'}</span>
+        <span class="badge ${cls}">${res.valid_pct}% valid (${res.valid_count} of ${res.n_samples} samples)</span>
+        <span class="muted">${esc(breakdown) || 'No violations in the sampled range'}</span>
       </div>
     `;
   } catch (err) {
@@ -461,15 +465,18 @@ async function refreshStudioJobs() {
       return;
     }
     box.innerHTML = jobs.slice().reverse().map(j => `
-      <div style="padding:6px 0; border-bottom:1px solid var(--border-subtle);">
-        <div class="toolbar-row" style="justify-content:space-between;">
-          <strong class="mono">${j.job_id}</strong>
-          <span class="badge ${j.status === 'completed' ? 'badge-valid' : (j.status === 'failed' ? 'badge-invalid' : 'badge-info')}">${j.status}</span>
+      <div class="check-item">
+        <div class="cell-stack">
+          <strong>${esc(j.job_id)}</strong>
+          <span class="muted">${esc(j.message || j.out_dir)}</span>
         </div>
-        <div class="muted">${j.message || j.out_dir}</div>
-        ${j.remote_log ? `<button class="btn btn-xs" style="margin-top:4px;" onclick="openRemoteLog('${j.remote_log}')">Tail Remote Log</button>` : ''}
+        <div class="toolbar-row" style="flex-wrap:nowrap;">
+          ${j.remote_log ? `<button class="btn btn-xs" data-log="${esc(j.remote_log)}">View log</button>` : ''}
+          <span class="badge ${j.status === 'completed' ? 'badge-valid' : (j.status === 'failed' ? 'badge-invalid' : 'badge-run')}">${esc(stateLabel(j.status))}</span>
+        </div>
       </div>
     `).join('');
+    box.querySelectorAll('[data-log]').forEach(b => b.addEventListener('click', () => openRemoteLog(b.dataset.log)));
   } catch (_) {}
 }
 
@@ -485,7 +492,7 @@ async function refreshRunsList() {
       return;
     }
     sel.innerHTML = state.runs.map((r, i) =>
-      `<option value="${i}">[${r.source.toUpperCase()} ${r.kind}] ${r.name}</option>`
+      `<option value="${i}">${esc(r.name)} (${r.source === 'hpc' ? 'cluster' : 'local'} ${esc(r.kind)})</option>`
     ).join('');
     if (prev && state.runs[Number(prev)]) sel.value = prev;
     loadSelectedRun();
@@ -512,7 +519,7 @@ function setRunLoading(on, label = '') {
 function clearRunView(kind) {
   state.selectedTrial = null;
   state.pareto.clearForRunSwitch(kind);
-  document.getElementById('inspector-title').textContent = 'Trial Inspector';
+  document.getElementById('inspector-title').textContent = 'Trial';
   document.getElementById('inspector-detail-slot').innerHTML = '';
   ['btn-inspect-load-designer', 'btn-inspect-add-compare', 'btn-inspect-cad-zip', 'btn-inspect-pin'].forEach(id => {
     const b = document.getElementById(id);
@@ -576,11 +583,11 @@ function renderMiniTrialSVG(svgEl, preview, copZ) {
   const sx = z => offX + (vz1 - z) * scale;
   const sy = y => offY + (vy1 - y) * scale;
 
-  const colors = ['#38bdf8', '#34d399', '#f472b6', '#fbbf24', '#a78bfa'];
-  const parts = [`<defs><marker id="cop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/></marker></defs>`];
+  const ink = themeColor('--text-primary');
+  const parts = [`<defs><marker id="cop-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="${ink}"/></marker></defs>`];
 
   preview.elements.forEach((el, idx) => {
-    const col = colors[idx % colors.length];
+    const col = SERIES_COLORS[idx % SERIES_COLORS.length];
     const pts = el.contour_zy.map(([z, y]) => `${sx(z).toFixed(1)},${sy(y).toFixed(1)}`).join(' ');
     parts.push(`<polygon points="${pts}" fill="${col}" fill-opacity="0.28" stroke="${col}" stroke-width="1.6"/>`);
   });
@@ -588,8 +595,8 @@ function renderMiniTrialSVG(svgEl, preview, copZ) {
   if (copZ != null && Number.isFinite(Number(copZ))) {
     const cx = sx(Number(copZ));
     if (cx >= 12 && cx <= W - 12) {
-      parts.push(`<line x1="${cx.toFixed(1)}" y1="14" x2="${cx.toFixed(1)}" y2="${(H - 18).toFixed(1)}" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="3,2" marker-end="url(#cop-arrow)"/>`);
-      parts.push(`<text x="${(cx + 5).toFixed(1)}" y="22" fill="#fbbf24" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600">CoP z=${Number(copZ).toFixed(3)}m</text>`);
+      parts.push(`<line x1="${cx.toFixed(1)}" y1="14" x2="${cx.toFixed(1)}" y2="${(H - 18).toFixed(1)}" stroke="${ink}" stroke-width="1.8" stroke-dasharray="3,2" marker-end="url(#cop-arrow)"/>`);
+      parts.push(`<text x="${(cx + 5).toFixed(1)}" y="22" fill="${ink}" font-family="Inter, sans-serif" font-size="9.5">CoP z = ${Number(copZ).toFixed(3)} m</text>`);
     }
   }
   svgEl.innerHTML = parts.join('\n');
@@ -609,7 +616,7 @@ window.openTrialLogModal = async (caseDir, logName, source) => {
   }
 };
 
-// ---- Trial inspector convergence detail (±% variation, monitor verdict, noise gate) ----
+// ---- Trial inspector: can this result be trusted? ----
 function _pct(v, d = 2) {
   return v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(d) : null;
 }
@@ -619,70 +626,89 @@ function varSuffix(v) {
   return p == null ? '' : ` · ±${p}%`;
 }
 
-function stabilityText(src) {
-  const pair = (a, b) => `${_pct(a) ?? '—'} · ${_pct(b) ?? '—'}%`;
-  return `${pair(src.downforce_drift_pct, src.drag_drift_pct)} / ${pair(src.downforce_std_pct, src.drag_std_pct)}`;
-}
-
-function convergenceLine(conv) {
+/** State and text of the "Run outcome" check. */
+function runOutcome(conv) {
   const it = conv.iterations || 0;
   const end = conv.end_time != null ? Math.round(conv.end_time) : null;
-  const prog = end ? `${it} / ${end} iterations` : `${it} iterations`;
+  const prog = end ? `${it} of ${end} iterations` : `${it} iterations`;
   const mon = conv.monitor && typeof conv.monitor === 'object' ? conv.monitor : null;
   const thr = _pct(conv.threshold_pct, 1);
-  const rule = thr ? `±${thr}% over ${conv.window} iterations` : '';
-  if (mon && mon.status === 'converged') {
-    return { cls: 'conv-ok', text: `✓ Converged at iteration ${mon.iteration ?? it} of ${end ?? '?'} (monitor stop, ${rule})` };
-  }
-  if (mon && mon.status === 'diverged') {
-    return { cls: 'conv-bad', text: `✗ Diverged at iteration ${mon.iteration ?? it} (monitor stop)` };
-  }
+  const rule = thr ? `±${thr}% over ${conv.window} iterations` : 'the monitor limit';
+  if (mon && mon.status === 'converged') return ['ok', `converged at iteration ${mon.iteration ?? it} of ${end ?? '?'} (${rule})`];
+  if (mon && mon.status === 'diverged') return ['fail', `diverged at iteration ${mon.iteration ?? it}`];
   switch (conv.status) {
-    case 'converged':
-      return { cls: 'conv-ok', text: `✓ Converged within ${rule} · ${prog}` };
-    case 'completed':
-      return { cls: 'conv-warn', text: `Ran to the iteration limit without meeting ${rule} · ${prog}` };
-    case 'incomplete':
-      return { cls: 'conv-run', text: `Running or stopped early · ${prog}` };
-    case 'no_data':
-      return { cls: 'conv-run', text: 'No force data yet (meshing or queued)' };
-    default:
-      return { cls: '', text: `${conv.status || 'unknown'} · ${prog}` };
+    case 'converged': return ['ok', `converged within ${rule}, ${prog}`];
+    case 'completed': return ['warn', `reached the iteration limit without meeting ${rule}, ${prog}`];
+    case 'incomplete': return ['info', `running or stopped early, ${prog}`];
+    case 'no_data': return ['info', 'no force data yet (meshing or queued)'];
+    default: return ['info', `${conv.status || 'unknown'}, ${prog}`];
   }
 }
 
-function renderInspectorConvergence(conv) {
-  const line = document.getElementById('insp-convergence');
-  if (!conv) {
-    if (line) line.textContent = 'Convergence detail unavailable (update the cluster checkout to see it)';
-    return;
-  }
-  const setVar = (id, v) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = `±${_pct(v) ?? '—'}% variation`;
+/**
+ * The "Can I trust this result?" checks for one trial: [state, name, detail] rows.
+ * Display only. Whether a trial counts is decided by the optimizer's own gate (trial.feasible).
+ */
+function trustChecks(trial, conv, mesh) {
+  const rows = [];
+  if (conv) rows.push([runOutcome(conv)[0], 'Run outcome', runOutcome(conv)[1]]);
+  const average = (name, key) => {
+    const src = conv || trial;
+    const drift = _pct(src[`${key}_drift_pct`]);
+    const std = _pct(src[`${key}_std_pct`]);
+    if (drift == null && std == null) return;
+    const vary = conv ? _pct(conv[`${key}_variation_pct`]) : null;
+    const over = vary != null && conv.threshold_pct != null && Number(vary) > conv.threshold_pct;
+    rows.push([over ? 'warn' : 'ok', name, `drift ${drift ?? '—'}%, spread ${std ?? '—'}%${vary != null ? `, variation ±${vary}%` : ''}`]);
   };
-  setVar('insp-df-var', conv.downforce_variation_pct);
-  setVar('insp-drag-var', conv.drag_variation_pct);
-  const stab = document.getElementById('insp-stability');
-  if (stab) stab.textContent = stabilityText(conv);
-  if (line) {
-    const { cls, text } = convergenceLine(conv);
-    line.className = `conv-line mono ${cls}`;
-    line.textContent = `Convergence: ${text}`;
+  average('Downforce', 'downforce');
+  average('Drag', 'drag');
+  if (mesh && (mesh.max_non_ortho != null || mesh.max_skewness != null)) {
+    // checkMesh's own default limits: 70 degrees non-orthogonality, skewness 4.
+    const bad = Number(mesh.max_non_ortho) > 70 || Number(mesh.max_skewness) > 4;
+    rows.push([bad ? 'warn' : 'ok', 'Mesh',
+      `non-orthogonality ${_pct(mesh.max_non_ortho, 1) ?? '—'}° (limit 70°), skewness ${_pct(mesh.max_skewness) ?? '—'} (limit 4)`]);
   }
-  const parts = conv.parts || {};
+  const yMean = _pct(trial.yplus_mean, 1);
+  if (yMean != null) rows.push(['info', 'Wall y+', `mean ${yMean}${mesh && mesh.yplus_max != null ? `, max ${_pct(mesh.yplus_max, 1)}` : ''}`]);
+  if (trial.infeasible_reason) rows.push(['fail', 'Optimizer gate', trial.infeasible_reason]);
+  else if (trial.feasible) rows.push(['ok', 'Optimizer gate', 'accepted']);
+  return rows;
+}
+
+function renderTrust(trial, conv = null, mesh = null) {
+  const list = document.getElementById('trust-checks');
+  const verdict = document.getElementById('trust-verdict');
+  if (!list || !verdict) return;
+  const rows = trustChecks(trial, conv, mesh);
+  const has = st => rows.some(r => r[0] === st);
+  let result = ['Usable', 'badge-valid'];
+  if (isActiveState(trial.state)) result = ['Still running', 'badge-run'];
+  else if (has('fail') || !trial.feasible) result = ['Not usable', 'badge-invalid'];
+  else if (has('warn')) result = ['Usable, with warnings', 'badge-warn'];
+  // Only the stored verdict is known: say so instead of vouching for the numbers.
+  else if (rows.every(r => r[1] === 'Optimizer gate')) result = ['Accepted, not checked', ''];
+  verdict.className = `badge ${result[1]}`;
+  verdict.textContent = result[0];
+  const label = { ok: 'OK', info: 'Info', warn: 'Warn', fail: 'Fail' };
+  list.innerHTML = rows.map(([st, name, detail]) => `
+    <li class="trust-check"><span class="trust-check-state trust-state-${st}">${label[st]}</span>
+      <span class="trust-check-name">${name}</span><span>${esc(detail)}</span></li>`).join('');
+}
+
+function renderPartVariation(conv) {
+  const parts = (conv && conv.parts) || {};
   document.querySelectorAll('#inspector-detail-slot .part-var').forEach(el => {
     const p = parts[el.dataset.part];
     if (!p) return;
     el.textContent = varSuffix(p.downforce_variation_pct);
-    const d = _pct(p.drag_variation_pct);
-    el.title = `Over the last ${conv.window} iterations: downforce ±${_pct(p.downforce_variation_pct) ?? '—'}%, drag ±${d ?? '—'}%`;
+    el.title = `Over the last ${conv.window} iterations: downforce ±${_pct(p.downforce_variation_pct) ?? '—'}%, drag ±${_pct(p.drag_variation_pct) ?? '—'}%`;
   });
 }
 
 function showTrialInspector(trial) {
   state.selectedTrial = trial;
-  document.getElementById('inspector-title').textContent = `Trial #${trial.trial_id} — ${trial.name || ''}`;
+  document.getElementById('inspector-title').textContent = `Trial #${trial.trial_id}${trial.name ? ` · ${trial.name}` : ''}`;
   document.getElementById('btn-inspect-load-designer').disabled = false;
   document.getElementById('btn-inspect-add-compare').disabled = false;
   document.getElementById('btn-inspect-cad-zip').disabled = false;
@@ -691,42 +717,38 @@ function showTrialInspector(trial) {
   const fmt = (v, d = 2) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '—');
   const parts = trial.parts || {};
   const totalPartDf = Object.values(parts).reduce((s, p) => s + Math.max(0, Number(p.downforce_N || 0)), 0) || 1;
-  const pColors = { mainplane: '#38bdf8', flap1: '#34d399', flap2: '#f472b6', flap3: '#fbbf24', endplate: '#a78bfa', footplate: '#fb923c' };
 
   const partBars = Object.entries(parts).map(([k, v]) => {
     const pct = Math.max(0, Math.min(100, (100 * Math.max(0, Number(v.downforce_N || 0))) / totalPartDf));
-    const col = pColors[k] || '#60a5fa';
     return `
       <div class="part-bar-row">
-        <span class="mono" style="color:${col};">${k}</span>
-        <div class="part-bar-track"><div class="part-bar-fill" style="width:${pct.toFixed(0)}%; background:${col};"></div></div>
-        <span class="mono" style="text-align:right;">${pct.toFixed(0)}% · ${fmt(v.downforce_N, 1)}N<span class="part-var" data-part="${k}">${varSuffix(v.downforce_variation_pct)}</span></span>
+        <span>${esc(k)}</span>
+        <div class="part-bar-track"><div class="part-bar-fill" style="width:${pct.toFixed(0)}%; background:${partColor(k)};"></div></div>
+        <span>${fmt(v.downforce_N, 1)} N · ${pct.toFixed(0)}%<span class="part-var" data-part="${esc(k)}">${varSuffix(v.downforce_variation_pct)}</span></span>
       </div>
     `;
   }).join('');
 
   const slot = document.getElementById('inspector-detail-slot');
   slot.innerHTML = `
-    <div id="inspector-detail-card" class="card" style="margin-bottom:6px;">
-      <div class="trial-mini-stage">
-        <svg id="svg-trial-mini" viewBox="0 0 420 112" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
-      <div class="kpi-grid-3">
-        <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val" style="color:var(--accent-cyan);">${fmt(trial.downforce_N, 1)} N</div><div class="k-sub" id="insp-df-var">±—% variation</div></div>
-        <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val" style="color:#f472b6;">${fmt(trial.drag_N, 1)} N</div><div class="k-sub" id="insp-drag-var">±—% variation</div></div>
-        <div class="kpi-box"><div class="k-label">L/D Ratio</div><div class="k-val" style="color:var(--accent-success);">${fmt(trial.ld_ratio, 2)}</div></div>
-        <div class="kpi-box"><div class="k-label">CoP z / Cm</div><div class="k-val">${fmt(trial.cop_z, 3)} / ${fmt(trial.cm, 3)}</div></div>
-        <div class="kpi-box" title="RapidWing noise gate over the trailing window: half-window drift (%) and std (%) for downforce / drag; feasibility uses the worse of the two"><div class="k-label">Drift / Std (DF · Drag)</div><div class="k-val" id="insp-stability" style="font-size:11.5px;">${stabilityText(trial)}</div></div>
-        <div class="kpi-box"><div class="k-label">Cells / y+</div><div class="k-val">${trial.cell_count ? (trial.cell_count / 1e6).toFixed(2) + 'M' : '—'} / ${fmt(trial.yplus_mean, 1)}</div></div>
-      </div>
-      <div id="insp-convergence" class="conv-line muted mono">${trial.case_dir ? 'Convergence: loading...' : ''}</div>
-      ${trial.infeasible_reason ? `<div class="badge badge-invalid" style="margin-bottom:6px;">${trial.infeasible_reason}</div>` : ''}
-      ${partBars ? `<div style="border-top:1px solid var(--border-subtle); padding-top:5px; margin-bottom:5px;">${partBars}</div>` : ''}
-      <div id="trial-mesh-health-slot" class="toolbar-row" style="justify-content:space-between; border-top:1px solid var(--border-subtle); padding-top:6px;">
-        <span class="muted mono" style="font-size:10.5px;">${trial.case_dir ? 'Loading iteration telemetry & mesh health...' : 'No case_dir linked to this trial'}</span>
-      </div>
+    <div class="trial-mini-stage">
+      <svg id="svg-trial-mini" viewBox="0 0 420 112" preserveAspectRatio="xMidYMid meet"></svg>
     </div>
+    <div class="kpi-grid-3">
+      <div class="kpi-box"><div class="k-label">Downforce</div><div class="k-val">${fmt(trial.downforce_N, 1)} N</div></div>
+      <div class="kpi-box"><div class="k-label">Drag</div><div class="k-val">${fmt(trial.drag_N, 1)} N</div></div>
+      <div class="kpi-box"><div class="k-label">L/D</div><div class="k-val">${fmt(trial.ld_ratio, 2)}</div></div>
+      <div class="kpi-box"><div class="k-label">Centre of pressure z</div><div class="k-val">${fmt(trial.cop_z, 3)} m</div></div>
+      <div class="kpi-box"><div class="k-label">Pitching moment Cm</div><div class="k-val">${fmt(trial.cm, 3)}</div></div>
+      <div class="kpi-box"><div class="k-label">Mesh cells</div><div class="k-val">${trial.cell_count ? (trial.cell_count / 1e6).toFixed(2) + ' M' : '—'}</div></div>
+    </div>
+    <div class="trust-head"><span>Can I trust this result?</span><span class="badge" id="trust-verdict"></span></div>
+    <ul class="trust-checks" id="trust-checks"></ul>
+    <div id="trial-telemetry-slot" class="toolbar-row muted">${trial.case_dir ? 'Loading the solver history…' : 'No CFD case is linked to this trial.'}</div>
+    ${partBars ? `<div class="part-bars">${partBars}</div>` : ''}
   `;
+
+  renderTrust(trial);
 
   // 1. Async render Mini 2D wing section + CoP arrow (<15 ms)
   if (state.currentStudy) {
@@ -747,26 +769,22 @@ function showTrialInspector(trial) {
   // 2. Async load per-iteration Force History, Residuals & Mesh Health
   if (trial.case_dir) {
     const src = state.activeRunSource || 'local';
-    state.pareto.setTrialTelemetry(trial.trial_id, null, `Loading Trial #${trial.trial_id} Force History & Residuals (${src})...`);
+    state.pareto.setTrialTelemetry(trial.trial_id, null, `Loading trial #${trial.trial_id}…`);
     const q = new URLSearchParams({ case_dir: trial.case_dir, source: src, max_points: '220' });
     const runGen = state.runGen;
     api(`/api/runs/trial-telemetry?${q.toString()}`).then(tel => {
       if (runGen !== state.runGen) return;
       if (!state.selectedTrial || state.selectedTrial.trial_id !== trial.trial_id) return;
       state.pareto.setTrialTelemetry(trial.trial_id, tel, null);
-      renderInspectorConvergence(tel.convergence);
-      const mh = document.getElementById('trial-mesh-health-slot');
-      if (!mh) return;
-      const m = tel.mesh || {};
+      renderTrust(trial, tel.convergence, tel.mesh);
+      renderPartVariation(tel.convergence);
+      const slotEl = document.getElementById('trial-telemetry-slot');
+      if (!slotEl) return;
       const logs = tel.available_logs || [];
       const mainLog = logs.includes('log.simpleFoam') ? 'log.simpleFoam' : (logs[0] || '');
-      const meshTxt = `NonOrtho ${fmt(m.max_non_ortho, 1)}° · Skew ${fmt(m.max_skewness, 2)} · y+max ${fmt(m.yplus_max, 1)}`;
-      mh.innerHTML = `
-        <span class="muted mono" style="font-size:10.5px;">${meshTxt}</span>
-        <div class="toolbar-row" style="gap:4px;">
-          <button class="btn btn-xs btn-secondary" id="btn-show-trial-cfd">CFD Curve</button>
-          ${mainLog ? `<button class="btn btn-xs" id="btn-view-trial-log">Log</button>` : ''}
-        </div>
+      slotEl.innerHTML = `
+        <button class="btn btn-xs" id="btn-show-trial-cfd">Show force history</button>
+        ${mainLog ? '<button class="btn btn-xs" id="btn-view-trial-log">View log</button>' : ''}
       `;
       document.getElementById('btn-show-trial-cfd')?.addEventListener('click', () => {
         document.getElementById('chart-trial-forces')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -776,75 +794,14 @@ function showTrialInspector(trial) {
       });
     }).catch(err => {
       if (runGen !== state.runGen) return;
-      state.pareto.setTrialTelemetry(trial.trial_id, null, `Trial CFD error: ${err.message}`);
-      const cl = document.getElementById('insp-convergence');
-      if (cl) cl.textContent = 'Convergence: unavailable';
-      const mh = document.getElementById('trial-mesh-health-slot');
-      if (mh) mh.innerHTML = `<span class="muted" style="font-size:10.5px;">Case telemetry unavailable (${err.message})</span>`;
+      state.pareto.setTrialTelemetry(trial.trial_id, null, `Solver history unavailable: ${err.message}`);
+      const slotEl = document.getElementById('trial-telemetry-slot');
+      if (slotEl) slotEl.textContent = `Solver history unavailable: ${err.message}`;
     });
   } else {
     state.pareto.setTrialTelemetry(trial.trial_id, null, 'No CFD case directory linked to this trial');
   }
 }
-
-// ==================== LIVE SLURM QUEUE ====================
-async function refreshSlurmQueue() {
-  const sumEl = document.getElementById('slurm-queue-summary');
-  const wrap = document.getElementById('slurm-queue-table-wrap');
-  const kpiSlurm = document.getElementById('run-kpi-slurm');
-  const kpiSlurmSub = document.getElementById('run-kpi-slurm-sub');
-  if (!state.sshConnected) {
-    sumEl.textContent = 'Connect Cluster SSH to monitor live SLURM jobs';
-    wrap.innerHTML = '';
-    if (kpiSlurm) kpiSlurm.textContent = '0';
-    if (kpiSlurmSub) kpiSlurmSub.textContent = 'Disconnected';
-    return;
-  }
-  try {
-    const data = await api('/api/cluster/queue');
-    const jobs = data.jobs || [];
-    state.lastSlurmJobs = jobs;
-    if (typeof studioUX !== 'undefined') {
-      studioUX.updateHpcTicker({ runData: state.pareto?.runData, slurmJobs: jobs });
-    }
-    sumEl.textContent = `${jobs.length} active job(s) on cluster`;
-    if (kpiSlurm) kpiSlurm.textContent = String(jobs.length);
-    if (kpiSlurmSub) kpiSlurmSub.textContent = jobs.length ? 'Running / Queued' : 'Queue Idle';
-    if (!jobs.length) {
-      wrap.innerHTML = '<span class="muted">Queue is idle.</span>';
-      return;
-    }
-    wrap.innerHTML = `
-      <table class="data-table">
-        <thead><tr><th>Job ID</th><th>Name</th><th>State</th><th>Time</th><th>Node</th><th>Action</th></tr></thead>
-        <tbody>
-          ${jobs.map(j => `
-            <tr>
-              <td>${j.job_id || j.id || ''}</td>
-              <td>${j.name || ''}</td>
-              <td><span class="badge ${j.state === 'RUNNING' || j.state === 'R' ? 'badge-valid' : 'badge-warn'}">${j.state || ''}</span></td>
-              <td>${j.time || ''}</td>
-              <td>${j.node || j.nodelist || ''}</td>
-              <td><button class="btn btn-xs btn-danger" onclick="cancelSlurmJob('${j.job_id || j.id}')">Cancel</button></td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `;
-  } catch (err) {
-    sumEl.textContent = `Queue poll error: ${err.message}`;
-  }
-}
-
-window.cancelSlurmJob = async (jobId) => {
-  try {
-    await api('/api/cluster/cancel-job', { method: 'POST', body: JSON.stringify({ job_id: String(jobId) }) });
-    toast(`Cancelled SLURM job ${jobId}`, 'ok');
-    refreshSlurmQueue();
-  } catch (err) {
-    toast(`Cancel failed: ${err.message}`, 'err');
-  }
-};
 
 window.openRemoteLog = async (remotePath) => {
   const modal = document.getElementById('log-modal');
@@ -881,7 +838,7 @@ function renderCompareChips() {
   const box = document.getElementById('compare-chips');
   if (!box) return;
   box.innerHTML = state.compareList.map((c, i) => `
-    <span class="chip">${c.label} <button data-idx="${i}">&times;</button></span>
+    <span class="chip">${esc(c.label)} <button data-idx="${i}" aria-label="Remove">&times;</button></span>
   `).join('');
   box.querySelectorAll('button').forEach(b => {
     b.addEventListener('click', () => {
@@ -951,7 +908,7 @@ async function reloadStudiesList(selectFile = null) {
 function renderStudyOptions() {
   const sel = document.getElementById('study-preset-select');
   sel.innerHTML = state.studies
-    .map(s => `<option value="${s.file}">${s.study_name} (${s.wing_type})</option>`)
+    .map(s => `<option value="${esc(s.file)}">${esc(s.study_name)} (${esc(s.wing_type)})</option>`)
     .join('');
   if (state.currentStudy && state.studies.some(s => s.file === state.currentStudy.file)) {
     sel.value = state.currentStudy.file;
@@ -990,8 +947,6 @@ function syncDraftToJsonDrawer(force = false) {
   if (state.isSyncingFromJson && !force) return;
 
   const fname = state.currentStudy ? state.currentStudy.file : 'custom_wing.json';
-  const badge = document.getElementById('json-active-file-badge');
-  if (badge) badge.textContent = fname;
 
   const fnInp = document.getElementById('json-save-filename');
   if (fnInp && (force || document.activeElement !== fnInp)) fnInp.value = fname;
@@ -1007,15 +962,15 @@ function syncDraftToJsonDrawer(force = false) {
   if (syncBtn) {
     syncBtn.disabled = !state.sshConnected;
     syncBtn.title = state.sshConnected
-      ? 'Save & upload study JSON to connected HPC cluster'
-      : 'Connect to Cluster SSH first to sync study JSON';
+      ? 'Save & upload study JSON to connected the cluster'
+      : 'Connect to the cluster first to sync the study';
   }
 
   if (force || document.activeElement !== ta) {
     ta.value = JSON.stringify(state.draftConfig, null, 2) + '\n';
     const nEl = (state.draftConfig.elements || []).length;
     const nVars = Object.keys(state.draftConfig.design_space || {}).length;
-    setJsonStatus('badge-valid', 'SYNCED', 'JSON Valid & Live-Synced', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
+    setJsonStatus('badge-valid', 'Synced', 'Matches the form', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
   }
 }
 
@@ -1073,11 +1028,11 @@ function applyJsonFromDrawerLive(showToast = false) {
 
     const nEl = state.draftConfig.elements.length;
     const nVars = Object.keys(state.draftConfig.design_space || {}).length;
-    setJsonStatus('badge-valid', 'SYNCED', 'JSON Valid & Live-Synced', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
-    if (showToast) toast('JSON synced to Wing Builder & Viewport', 'ok');
+    setJsonStatus('badge-valid', 'Synced', 'Matches the form', `${state.draftConfig.wing_type || 'rear'} · ${nEl} elem · ${nVars} vars`);
+    if (showToast) toast('JSON synced to form and viewport', 'ok');
     return true;
   } catch (err) {
-    setJsonStatus('badge-invalid', 'ERROR', err.message, '');
+    setJsonStatus('badge-invalid', 'Error', err.message, '');
     if (showToast) toast(`JSON error: ${err.message}`, 'err');
     return false;
   } finally {
@@ -1099,16 +1054,16 @@ async function validateJsonInEditor(formatOnSuccess = false) {
     if (res.geometry_valid) {
       const m = res.metrics || {};
       const gapTxt = m.min_slot_gap_mm != null ? `min gap ${m.min_slot_gap_mm} mm` : 'midpoint OK';
-      setJsonStatus('badge-valid', 'VALID', `Schema & geometry valid (${gapTxt})`, counts);
+      setJsonStatus('badge-valid', 'Valid', `Schema and geometry are valid (${gapTxt})`, counts);
     } else {
       const firstV = (res.violations && res.violations[0])
         ? `${res.violations[0].code}: ${res.violations[0].message}`
         : 'Midpoint geometry violates rules gate';
-      setJsonStatus('badge-warn', 'GEOM WARN', firstV, counts);
+      setJsonStatus('badge-warn', 'Geometry', firstV, counts);
     }
     return res;
   } catch (err) {
-    setJsonStatus('badge-invalid', 'INVALID', err.message, '');
+    setJsonStatus('badge-invalid', 'Invalid', err.message, '');
     return null;
   }
 }
@@ -1130,7 +1085,6 @@ async function saveJsonFromEditor({ closeAfter = false } = {}) {
       }),
     });
     if (res.formatted_json) ta.value = res.formatted_json;
-    document.getElementById('json-active-file-badge').textContent = res.file;
     document.getElementById('json-save-filename').value = res.file;
     await reloadStudiesList(res.file);
     toast(`Saved study: studies/${res.file}`, 'ok');
@@ -1139,36 +1093,54 @@ async function saveJsonFromEditor({ closeAfter = false } = {}) {
     }
     return res;
   } catch (err) {
-    setJsonStatus('badge-invalid', 'SAVE FAILED', err.message, '');
+    setJsonStatus('badge-invalid', 'Save failed', err.message, '');
     toast(`Save failed: ${err.message}`, 'err');
     return null;
   }
 }
 
-// ==================== CLUSTER SSH MODAL ====================
+// ==================== CLUSTER STATUS ====================
 async function syncClusterStatus() {
   try {
     const st = await api('/api/cluster/status');
+    const wasConnected = state.sshConnected;
     state.sshConnected = Boolean(st.connected);
-    const dot = document.getElementById('cluster-dot');
-    const lbl = document.getElementById('cluster-label');
-    const badge = document.getElementById('cluster-badge');
-    const disc = document.getElementById('btn-ssh-disconnect');
+    state.cluster = st;
     const syncBtn = document.getElementById('btn-json-sync-hpc');
     if (syncBtn) syncBtn.disabled = !state.sshConnected;
+    const badge = document.getElementById('btn-open-ssh');
+    const show = (kind, label, action, title) => {
+      document.getElementById('cluster-dot').className = `status-dot ${kind}`;
+      document.getElementById('cluster-label').textContent = label;
+      badge.querySelector('.conn-action').textContent = action;
+      badge.classList.toggle('is-connected', kind === 'connected');
+      badge.title = title;
+    };
     if (st.connected) {
-      dot.className = 'status-dot connected';
-      const shortHost = String(st.host || 'HPC').split('.')[0];
-      lbl.textContent = shortHost;
-      if (badge) badge.title = `Connected: ${st.username}@${st.host}`;
-      disc.style.display = 'inline-flex';
+      show('connected', `Connected to ${String(st.host).split('.')[0]}`, 'Connect',
+        `${st.username}@${st.host}\nRuns go to ${st.remote_workspace}/runs`);
+    } else if (wasConnected || state.clusterLost) {
+      if (!state.clusterLost) toast('Cluster connection lost — reconnect to continue', 'err');
+      state.clusterLost = true;
+      show('lost', 'Connection lost', 'Reconnect', 'The cluster session dropped. Click to reconnect.');
+      renderClusterSummary();
+      return;
     } else {
-      dot.className = 'status-dot disconnected';
-      lbl.textContent = 'Offline';
-      if (badge) badge.title = 'Not connected to HPC cluster';
-      disc.style.display = 'none';
+      show('disconnected', 'Disconnected', 'Connect', 'Connect to the HPC cluster');
     }
+    state.clusterLost = false;
+    renderClusterSummary();
+    if (state.sshConnected !== wasConnected) syncClusterCode();
   } catch (_) {}
+}
+
+/** Reload everything that shows cluster runs, after connecting or switching member. */
+async function refreshClusterViews() {
+  await syncClusterStatus();
+  refreshRunsList();
+  refreshSlurmQueue();
+  if (clusterTabActive()) refreshResources(true);
+  refreshArchiveDashboard();
 }
 
 // ==================== INIT ====================
@@ -1247,7 +1219,7 @@ async function initStudio() {
     if (state.view3D) setTimeout(() => state.viewer3d.resize(), 40);
   });
 
-  // 3D Glassmorphic Overlay Controls
+  // 3D Overlay Controls
   const bindChk = (id, key) => {
     document.getElementById(id).addEventListener('change', (e) => {
       state.viewer3d.setOption(key, e.target.checked);
@@ -1329,7 +1301,11 @@ async function initStudio() {
   });
 
   document.getElementById('study-preset-select').addEventListener('change', (e) => switchStudy(e.target.value));
-  document.getElementById('btn-reset-params').addEventListener('click', () => loadStudyPreset(state.currentStudy.file));
+  document.getElementById('btn-reset-params').addEventListener('click', async () => {
+    if (state.draftDirty && !await showConfirmDialog('Discard unsaved changes?',
+      `"${state.currentStudy.study_name}" goes back to the version saved on disk.`, 'Discard changes')) return;
+    loadStudyPreset(state.currentStudy.file);
+  });
   document.getElementById('btn-download-zip').addEventListener('click', () => {
     downloadDesignZip(state.currentStudy.file, state.params, state.attitude, state.airfoilOverrides, state.draftConfig);
   });
@@ -1375,7 +1351,7 @@ async function initStudio() {
     renderBoundsTable();
     renderSweepParamSelect();
     syncDraftToJsonDrawer();
-    toast(`Added variable "${key}" to Design Space`, 'ok');
+    toast(`Added variable "${key}" to the design variables`, 'ok');
   });
   document.getElementById('btn-bounds-save').addEventListener('click', () => {
     if (!state.draftConfig) return;
@@ -1454,7 +1430,7 @@ async function initStudio() {
   // Tab 3 Pareto & Sweeps bindings
   document.getElementById('run-selector').addEventListener('change', loadSelectedRun);
   document.getElementById('btn-refresh-runs').addEventListener('click', refreshRunsList);
-  document.getElementById('btn-refresh-slurm').addEventListener('click', refreshSlurmQueue);
+  bindClusterTab();
   document.getElementById('btn-chart-pareto').addEventListener('click', () => state.pareto.setViewMode('pareto'));
   document.getElementById('btn-chart-sweep').addEventListener('click', () => state.pareto.setViewMode('sweep'));
   document.getElementById('lap-k-slider').addEventListener('input', (e) => {
@@ -1474,7 +1450,7 @@ async function initStudio() {
     syncDraftToJsonDrawer();
     requestPreview();
     switchTab('tab-designer');
-    toast(`Loaded Trial #${state.selectedTrial.trial_id} into Wing Builder`, 'ok');
+    toast(`Loaded trial #${state.selectedTrial.trial_id} into the wing designer`, 'ok');
   });
 
   document.getElementById('btn-inspect-add-compare').addEventListener('click', () => {
@@ -1515,26 +1491,8 @@ async function initStudio() {
 
   if (typeof bindArchiveControls === 'function') bindArchiveControls();
 
-  // Cluster SSH modal bindings
-  const sshModal = document.getElementById('ssh-modal');
-  document.getElementById('btn-open-ssh').addEventListener('click', async () => {
-    try {
-      const cfg = await api('/api/cluster/saved-config');
-      document.getElementById('ssh-host').value = cfg.host || 'escience0.sc.chula.ac.th';
-      document.getElementById('ssh-port').value = cfg.port || 22;
-      document.getElementById('ssh-user').value = cfg.username || '';
-      document.getElementById('ssh-key').value = cfg.key_path || '';
-      document.getElementById('ssh-remote-root').value = cfg.remote_rapidwing_root || '';
-      document.getElementById('ssh-pass').value = '';
-      document.getElementById('ssh-save-pass').checked = cfg.save_password !== false;
-      document.getElementById('ssh-saved-pw-hint').style.display = cfg.has_saved_password ? 'block' : 'none';
-    } catch (_) {}
-    document.getElementById('ssh-error').textContent = '';
-    sshModal.classList.add('open');
-  });
+  bindClusterLogin();
 
-  document.getElementById('btn-close-ssh').addEventListener('click', () => sshModal.classList.remove('open'));
-  document.getElementById('btn-ssh-cancel').addEventListener('click', () => sshModal.classList.remove('open'));
   document.getElementById('btn-close-log').addEventListener('click', () => document.getElementById('log-modal').classList.remove('open'));
 
   // RapidFOAM-style Realtime Slide-Over JSON Drawer bindings
@@ -1555,7 +1513,7 @@ async function initStudio() {
       jsonTa.value = JSON.stringify(parsed, null, 2) + '\n';
       applyJsonFromDrawerLive(false);
     } catch (err) {
-      setJsonStatus('badge-invalid', 'SYNTAX ERROR', err.message, '');
+      setJsonStatus('badge-invalid', 'Syntax error', err.message, '');
     }
   });
 
@@ -1569,7 +1527,7 @@ async function initStudio() {
       toast('Built-in presets cannot be deleted', 'err');
       return;
     }
-    if (!window.confirm(`Delete custom study "${fname}"?`)) return;
+    if (!await showConfirmDialog('Delete study?', `studies/${fname} is deleted from disk. This cannot be undone.`, 'Delete')) return;
     try {
       await api(`/api/studies/${encodeURIComponent(fname)}`, { method: 'DELETE' });
       toggleJsonDrawer(false);
@@ -1588,9 +1546,9 @@ async function initStudio() {
         method: 'POST',
         body: JSON.stringify({ filename: saved.file }),
       });
-      toast(`Synced to HPC: ${res.remote}`, 'ok');
+      toast(`Sent to the cluster: ${res.remote}`, 'ok');
     } catch (err) {
-      toast(`HPC sync failed: ${err.message}`, 'err');
+      toast(`Sending to the cluster failed: ${err.message}`, 'err');
     }
   });
 
@@ -1654,44 +1612,10 @@ async function initStudio() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       jsonDrawer.classList.remove('open');
-      sshModal.classList.remove('open');
+      document.getElementById('ssh-modal').classList.remove('open');
       document.getElementById('log-modal').classList.remove('open');
     }
   }, true);
-
-  document.getElementById('btn-ssh-connect').addEventListener('click', async () => {
-    const errEl = document.getElementById('ssh-error');
-    errEl.textContent = 'Connecting...';
-    try {
-      await api('/api/cluster/connect', {
-        method: 'POST',
-        body: JSON.stringify({
-          host: document.getElementById('ssh-host').value,
-          port: Number(document.getElementById('ssh-port').value) || 22,
-          username: document.getElementById('ssh-user').value,
-          password: document.getElementById('ssh-pass').value || null,
-          key_path: document.getElementById('ssh-key').value || null,
-          remote_rapidwing_root: document.getElementById('ssh-remote-root').value,
-          save_password: document.getElementById('ssh-save-pass').checked,
-        }),
-      });
-      document.getElementById('ssh-pass').value = '';
-      sshModal.classList.remove('open');
-      await syncClusterStatus();
-      toast('Connected to HPC cluster via SSH', 'ok');
-      refreshRunsList();
-      refreshSlurmQueue();
-    } catch (err) {
-      errEl.textContent = err.message;
-    }
-  });
-
-  document.getElementById('btn-ssh-disconnect').addEventListener('click', async () => {
-    await api('/api/cluster/disconnect', { method: 'POST' });
-    sshModal.classList.remove('open');
-    await syncClusterStatus();
-    toast('Disconnected from HPC cluster');
-  });
 
   // Load studies & initial state
   try {
@@ -1701,6 +1625,10 @@ async function initStudio() {
   }
 
   await syncClusterStatus();
+  if (!state.sshConnected) {
+    // Not awaited: off campus or without VPN this takes a while, and the Studio works meanwhile.
+    tryAutoConnectCluster();
+  }
 }
 
 window.addEventListener('DOMContentLoaded', initStudio);

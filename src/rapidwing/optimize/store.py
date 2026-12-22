@@ -152,7 +152,14 @@ class TrialRecord:
         return out
 
 
+# Written into code copied to the cluster, which has no git history (web/remote_code.py).
+REVISION_FILE = ".revision"
+
+
 def _git_short_sha(repo_dir: Path) -> str:
+    revision = repo_dir / REVISION_FILE
+    if revision.is_file():
+        return revision.read_text(encoding="utf-8").strip()
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "--short=12", "HEAD"],

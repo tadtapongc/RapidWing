@@ -13,6 +13,9 @@ build/
 .venv/
 venv/
 
+# Session handoffs (local notes, never committed)
+.handoffs/
+
 # Optimization workspaces & generated CFD runs
 runs/
 .rapidwing_cluster.json

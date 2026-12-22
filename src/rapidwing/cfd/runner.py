@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
@@ -13,6 +14,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -115,14 +118,14 @@ class LocalRunner(CaseRunner):
         if not script.is_file():
             raise FileNotFoundError(f"Execution script not found: {script}")
         log_path = cdir / "log.rapidwing_local"
-        log_file = open(log_path, "w", encoding="utf-8")
-        proc = subprocess.Popen(
-            ["bash", str(script)],
-            cwd=str(cdir),
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        with open(log_path, "w", encoding="utf-8") as log_file:  # the child keeps its own handle
+            proc = subprocess.Popen(
+                ["bash", str(script)],
+                cwd=str(cdir),
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
         return RunHandle(
             case_dir=cdir,
             job_id=str(proc.pid),
@@ -247,6 +250,44 @@ def sweep_trial_state(
     return "CFD_FAILED"
 
 
+# States of a job that has not finished yet, as ``squeue`` or ``sacct`` report them.
+ACTIVE_SLURM_STATES = PENDING_SLURM_STATES | {
+    "RUNNING", "COMPLETING", "SUSPENDED", "STOPPED", "REQUEUED", "RESIZING", "SIGNALING", "STAGE_OUT",
+}
+
+
+def _queued_state(out: str) -> str | None:
+    """Active state from ``squeue -h -o %T`` output, or ``None`` if the job is not listed as active."""
+    lines = out.strip().splitlines()
+    state = lines[0].strip() if lines else ""
+    return state if state in ACTIVE_SLURM_STATES else None
+
+
+def _finished_state(sq_rc: int, sq_err: str, sa_out: str) -> tuple[str, int | None]:
+    """State of a job that ``squeue`` does not list, from ``sacct`` output.
+
+    Without an accounting record the job counts as finished only if ``squeue`` answered (or no
+    longer knows the id). If ``squeue`` itself failed, e.g. a controller timeout, the job may
+    still be running: the state is ``"UNKNOWN"`` and the caller must poll again, or a live run
+    would be recorded as a failed trial.
+    """
+    for line in sa_out.splitlines():
+        parts = line.strip().split("|")
+        if len(parts) >= 2 and parts[0]:
+            rc_str = parts[1].split(":")[0]
+            return parts[0].strip(), int(rc_str) if rc_str.isdigit() else None
+    if sq_rc == 0 or "invalid job id" in sq_err.lower():
+        return "COMPLETED", 0
+    return "UNKNOWN", None
+
+
+def _still_active(job_id: str, state: str) -> bool:
+    if state == "UNKNOWN":
+        log.warning("SLURM did not report the state of job %s; polling again", job_id)
+        return True
+    return state in ACTIVE_SLURM_STATES
+
+
 def _is_retryable_failure(state: str, exit_code: int | None) -> bool:
     """True for SLURM node failures or SIGILL (exit code 132 on non-AVX2 nodes)."""
     upper = state.upper().split()[0] if state else ""
@@ -306,9 +347,9 @@ class SlurmRunner(CaseRunner):
             text=True,
             check=False,
         )
-        sq_state = sq.stdout.strip().splitlines()[0].strip() if sq.stdout.strip() else ""
-        if sq_state in {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING"}:
-            return sq_state, None
+        queued = _queued_state(sq.stdout)
+        if queued is not None:
+            return queued, None
 
         sa = subprocess.run(
             ["sacct", "-j", job_id, "--format=State,ExitCode", "-n", "-P", "-X"],
@@ -316,18 +357,11 @@ class SlurmRunner(CaseRunner):
             text=True,
             check=False,
         )
-        for line in sa.stdout.splitlines():
-            parts = line.strip().split("|")
-            if len(parts) >= 2 and parts[0]:
-                state = parts[0].strip()
-                rc_str = parts[1].split(":")[0]
-                rc = int(rc_str) if rc_str.isdigit() else None
-                return state, rc
-        return "COMPLETED", 0
+        return _finished_state(sq.returncode, sq.stderr, sa.stdout if sa.returncode == 0 else "")
 
     def poll(self, handle: RunHandle) -> RunResult | None:
         state, rc = self._query_slurm_state(handle.job_id)
-        if state in {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING"}:
+        if _still_active(handle.job_id, state):
             return None
 
         if _is_retryable_failure(state, rc) and handle.attempts <= self.max_node_fail_retries:
@@ -385,9 +419,19 @@ class SshSlurmRunner(CaseRunner):
             raise RuntimeError(f"Could not parse remote SLURM job ID from: {out!r}")
         return m.group(1)
 
+    def _remote_case_dir(self, case_dir: Path) -> str:
+        """Remote directory of a case. Every trial's case folder is called ``case``, so the
+        trial folder is part of the path; otherwise concurrent trials overwrite each other."""
+        rel = f"{case_dir.parent.name}/case" if case_dir.name == "case" else case_dir.name
+        return f"{self.remote_cases_root}/{rel}"
+
     def submit(self, case_dir: str | Path) -> RunHandle:
         cdir = Path(case_dir).resolve()
-        remote_dir = f"{self.remote_cases_root}/{cdir.name}"
+        return self.submit_to(cdir, self._remote_case_dir(cdir))
+
+    def submit_to(self, case_dir: str | Path, remote_dir: str) -> RunHandle:
+        """Upload ``case_dir`` to an explicit ``remote_dir`` and submit it."""
+        cdir = Path(case_dir).resolve()
         self._upload_case_dir(cdir, remote_dir)
         job_id = self._remote_sbatch(remote_dir)
         return RunHandle(
@@ -405,7 +449,7 @@ class SshSlurmRunner(CaseRunner):
             case_dir=cdir,
             job_id=str(job_id),
             backend="ssh_slurm",
-            remote_case_dir=f"{self.remote_cases_root}/{cdir.name}",
+            remote_case_dir=self._remote_case_dir(cdir),
         )
 
     def _download_postproc(self, handle: RunHandle) -> None:
@@ -429,23 +473,16 @@ class SshSlurmRunner(CaseRunner):
                 (handle.case_dir / fname).write_text(text, encoding="utf-8")
 
     def poll(self, handle: RunHandle) -> RunResult | None:
-        rc_sq, out_sq, _ = self.ssh.run_command(f"squeue -j {shlex.quote(handle.job_id)} -h -o %T")
-        sq_state = out_sq.strip().splitlines()[0].strip() if rc_sq == 0 and out_sq.strip() else ""
-        if sq_state in {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING"}:
+        rc_sq, out_sq, err_sq = self.ssh.run_command(f"squeue -j {shlex.quote(handle.job_id)} -h -o %T")
+        if _queued_state(out_sq) is not None:
             return None
 
         rc_sa, out_sa, _ = self.ssh.run_command(
             f"sacct -j {shlex.quote(handle.job_id)} --format=State,ExitCode -n -P -X"
         )
-        state, exit_code = "COMPLETED", 0
-        if rc_sa == 0:
-            for line in out_sa.splitlines():
-                parts = line.strip().split("|")
-                if len(parts) >= 2 and parts[0]:
-                    state = parts[0].strip()
-                    rc_str = parts[1].split(":")[0]
-                    exit_code = int(rc_str) if rc_str.isdigit() else None
-                    break
+        state, exit_code = _finished_state(rc_sq, err_sq, out_sa if rc_sa == 0 else "")
+        if _still_active(handle.job_id, state):
+            return None
 
         if _is_retryable_failure(state, exit_code) and handle.attempts <= self.max_node_fail_retries:
             if handle.remote_case_dir:

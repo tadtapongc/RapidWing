@@ -24,6 +24,20 @@ CLUSTER_CONFIG_FILE = REPO_ROOT / ".rapidwing_cluster.json"
 
 
 
+def normalize_member_name(name: str) -> str:
+    """A member's folder name, by RapidFOAM's rule, so both Studios use the same folder."""
+    from rapidfoam.web.ssh_client import normalize_member_name as rapidfoam_rule
+
+    return rapidfoam_rule(name)
+
+
+def discover_local_ssh_keys() -> list[dict[str, str]]:
+    """Private keys in this computer's ``~/.ssh`` (paths and names only)."""
+    from rapidfoam.web.ssh_client import discover_local_ssh
+
+    return discover_local_ssh()["keys"]
+
+
 def normalize_remote_path(path: str) -> str:
     """Return a cluster path in POSIX form (``/work/home/u/...``).
 
@@ -81,7 +95,11 @@ class StudioState:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._ssh: Any = None
-        self.remote_rapidwing_root: str = ""
+        self.remote_rapidwing_root: str = ""  # the RapidWing install (code + .venv), shared by all members
+        self.remote_base_path: str = ""  # team folder holding one folder per member
+        self.member_name: str = ""
+        self.existing_members: list[str] = []
+        self.cluster_health: dict[str, Any] = {}  # what the last login found, for the dialog's badges
         self.jobs: dict[str, BackgroundJob] = {}
         self._job_counter = 0
 
@@ -97,6 +115,32 @@ class StudioState:
     def ssh_connected(self) -> bool:
         with self._lock:
             return self._ssh is not None and bool(self._ssh.is_connected)
+
+    @property
+    def remote_workspace(self) -> str:
+        """Cluster folder that holds this member's ``runs/`` and ``studies/``.
+
+        ``<team folder>/<member>/RapidWing``, next to the member's RapidFOAM cases. Without a
+        member it is the RapidWing install itself, where every run went before members existed.
+        """
+        if self.remote_base_path and self.member_name:
+            from rapidfoam.web.ssh_client import resolve_remote_workspace
+
+            member_dir = resolve_remote_workspace(
+                username="", remote_base_path=self.remote_base_path, member_name=self.member_name
+            )
+            return f"{member_dir}/RapidWing"
+        return self.remote_rapidwing_root.rstrip("/")
+
+    def job_owner(self, work_dir: str) -> str | None:
+        """Member whose folder a SLURM job runs in; ``""`` for a shared run, ``None`` if unknown."""
+        path = work_dir.strip()
+        if not path:
+            return None
+        root, base = self.remote_rapidwing_root.rstrip("/"), self.remote_base_path.rstrip("/")
+        if (root and path.startswith(f"{root}/")) or not base or not path.startswith(f"{base}/"):
+            return ""
+        return path[len(base) + 1 :].split("/", 1)[0]
 
     @staticmethod
     def _read_own_cluster_file() -> dict[str, Any] | None:
@@ -142,10 +186,26 @@ class StudioState:
                     "remote_rapidwing_root": "",
                     "key_path": "",
                 }
+        # Same team folder and member as RapidFOAM Studio, until RapidWing has its own answer.
+        rf_same_host = self._read_rapidfoam_cluster_config() or {}
+        if rf_same_host.get("host") != out.get("host"):
+            rf_same_host = {}
+        for key in ("remote_base_path", "member_name"):
+            out.setdefault(key, rf_same_host.get(key) or "")
+        out["auto_connect"] = bool(own.get("auto_connect", True)) if own else True
         out["has_saved_password"] = (
             self.saved_cluster_password(str(out.get("host", "")), str(out.get("username", ""))) is not None
         )
+        # RapidFOAM's key for the same login works here too, when there is nothing else to log in with.
+        rf_key = str(rf_same_host.get("key_path") or "")
+        same_user = rf_same_host.get("username") == out.get("username")
+        if rf_key and same_user and not out.get("key_path") and not out["has_saved_password"]:
+            if Path(rf_key).expanduser().is_file():
+                out["key_path"] = rf_key
         out["save_password"] = bool(out.get("save_password", True))
+        # Auto-connect waits for a first login in this dialog: a member name taken from RapidFOAM
+        # would otherwise quietly move the runs to another folder.
+        out["ready"] = bool(own and "member_name" in own and (out["has_saved_password"] or own.get("key_path")))
         for key in SECRET_KEYS:
             out.pop(key, None)
         return out
@@ -174,6 +234,10 @@ class StudioState:
         key_path: str = "",
         password: str | None = None,
         save_password: bool = False,
+        remote_base_path: str = "",
+        member_name: str = "",
+        auto_connect: bool = False,
+        profile_name: str = "",
     ) -> None:
         """Persist the connection settings, and the password when ``save_password`` is set.
 
@@ -187,9 +251,36 @@ class StudioState:
             "remote_rapidwing_root": remote_rapidwing_root,
             "key_path": key_path,
             "save_password": bool(save_password),
+            "remote_base_path": remote_base_path,
+            "member_name": member_name,
+            "auto_connect": bool(auto_connect),
+            "profile_name": profile_name,
         }
         if save_password and password:
             payload.update(encode_password(password))
+        self._write_cluster_file(payload)
+
+    def save_member_name(self, member_name: str) -> None:
+        """Remember the selected member, leaving the rest of the saved connection as it is."""
+        own = self._read_own_cluster_file()
+        if own is not None:
+            self._write_cluster_file({**own, "member_name": member_name})
+
+    def save_cluster_profile(self, profile: dict[str, Any]) -> None:
+        """Keep an imported cluster profile's connection settings, ahead of the first login with it."""
+        own = self._read_own_cluster_file()
+        if own is None:
+            shown = self.load_saved_cluster_config()
+            own = {k: v for k, v in shown.items() if k in ("host", "port", "username", "remote_rapidwing_root")}
+        updated = {**own, **{k: v for k, v in profile.items() if v}}
+        if any(updated.get(k) != own.get(k) for k in ("host", "username")):
+            # The saved password belongs to the old login and must not be sent to another host.
+            for key in SECRET_KEYS:
+                updated.pop(key, None)
+        self._write_cluster_file(updated)
+
+    @staticmethod
+    def _write_cluster_file(payload: dict[str, Any]) -> None:
         try:
             CLUSTER_CONFIG_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             restrict_file_access(CLUSTER_CONFIG_FILE)
