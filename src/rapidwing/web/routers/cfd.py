@@ -77,9 +77,8 @@ class SingleCaseRunRequest(DesignPreviewRequest):
 
 class GridStudyRequest(DesignPreviewRequest):
     out_name: str = "grid_study"
-    base_preset: str = "standard"
-    levels: list[int] = Field(default_factory=lambda: [20, 30, 45])
-    co_refine_surface: bool = False
+    base_preset: str = "fast"
+    levels: list[int] = Field(default_factory=lambda: [20, 26, 34])
     submit_hpc: bool = False
 
 
@@ -166,14 +165,13 @@ def cfd_grid_study(req: GridStudyRequest) -> dict[str, Any]:
     levels = tuple(sorted(set(int(v) for v in req.levels if int(v) >= 5)))
     if len(levels) < 2:
         raise HTTPException(
-            status_code=400, detail="Provide at least 2 ascending cells/length levels (e.g. 20, 30, 45)"
+            status_code=400, detail="Provide at least 2 ascending cells/length levels (e.g. 20, 26, 34)"
         )
 
     safe = _safe_name(req.out_name, f"{study.study_name}_grid")
     if req.submit_hpc:
         cases = _launch_on_cluster(
             req, study, design, safe, kind="grid", base_preset=req.base_preset, levels=list(levels),
-            co_refine_surface=req.co_refine_surface,
         )
         study_dir = f"{studio_state.remote_workspace}/runs/{safe}"
     else:
@@ -189,7 +187,6 @@ def cfd_grid_study(req: GridStudyRequest) -> dict[str, Any]:
                 base_name=safe,
                 base_preset=req.base_preset,
                 levels=levels,
-                co_refine_surface=req.co_refine_surface,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Grid study generation failed: {exc}") from exc
@@ -199,6 +196,5 @@ def cfd_grid_study(req: GridStudyRequest) -> dict[str, Any]:
         "study_dir": study_dir,
         "base_preset": req.base_preset,
         "levels": list(levels),
-        "co_refine_surface": req.co_refine_surface,
         "cases": cases,
     }

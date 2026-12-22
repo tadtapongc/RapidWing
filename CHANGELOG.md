@@ -45,6 +45,11 @@ releases yet; users install from git. Earlier changes are in the git history.
 - Studio: the light theme. The exported design report stays white for printing.
 
 ### Fixed
+- Grid study: every mesh now keeps the refinement levels of the coarsest one, so all cells shrink by the
+  same ratio. Before, the wing surface could get coarser on a finer mesh, and the finest mesh passed the
+  cell limit before the wing was refined. The cell, time and memory limits now grow with the mesh. The
+  default is `fast` with 20, 26 and 34 cells per length. The "Co-refine surface levels" option is gone,
+  because the surface is always refined. Results of earlier grid studies are not reliable.
 - Studio: a sweep on the cluster uses the study and code on this computer, not older copies there.
 - Studio: the cluster queue shows each job's time and node; both columns were empty.
 - SSH runs: trials no longer share a folder on the cluster, and studies sharing a remote root don't

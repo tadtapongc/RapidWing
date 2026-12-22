@@ -784,12 +784,11 @@ class CfdSetupController {
       return;
     }
     const outName = document.getElementById('cfd-grid-name')?.value?.trim() || 'rw26_grid_study';
-    const basePreset = document.getElementById('cfd-grid-base-preset')?.value || 'standard';
-    const rawLevels = (document.getElementById('cfd-grid-levels')?.value || '20, 30, 45')
+    const basePreset = document.getElementById('cfd-grid-base-preset')?.value || 'fast';
+    const rawLevels = (document.getElementById('cfd-grid-levels')?.value || '20, 26, 34')
       .split(',')
       .map(s => parseInt(s.trim(), 10))
       .filter(n => Number.isFinite(n) && n >= 5);
-    const coRefine = document.getElementById('cfd-grid-corefine')?.value === 'true';
 
     toast(submitHpc ? `Generating & submitting ${rawLevels.length} grid-study cases on the cluster…` : `Generating ${rawLevels.length} grid-study cases…`);
     try {
@@ -804,7 +803,6 @@ class CfdSetupController {
           out_name: outName,
           base_preset: basePreset,
           levels: rawLevels,
-          co_refine_surface: coRefine,
           submit_hpc: submitHpc,
         }),
       });

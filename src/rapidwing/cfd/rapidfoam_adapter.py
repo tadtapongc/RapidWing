@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -72,6 +74,18 @@ def estimate_slurm_walltime(
         + _WALLTIME_OVERHEAD_S
     ) * _WALLTIME_SAFETY
     return _format_slurm_time(min(max(seconds, _WALLTIME_MIN_S), _WALLTIME_MAX_S))
+
+
+# In a grid study the volume cells grow with ratio^3 and the surface and layer cells with ratio^2.
+# For the rear wing's 6.1M-cell fast mesh that adds up to about ratio^2.5.
+_GRID_CELL_GROWTH = 2.5
+
+
+def _scale_memory(size: str, factor: float) -> str:
+    """Scale a SLURM memory size such as ``2G``, rounded up to a whole unit."""
+    text = size.strip()
+    digits = text.rstrip("KMGTkmgt")
+    return f"{math.ceil(round(float(digits) * factor, 6))}{text[len(digits):]}"
 
 
 def resolve_study_domain_box(
@@ -536,11 +550,15 @@ def generate_grid_study_cases(
     out_root: str | Path,
     *,
     base_name: str,
-    base_preset: str = "standard",
-    levels: tuple[int, ...] = (20, 30, 45),
-    co_refine_surface: bool = False,
+    base_preset: str = "fast",
+    levels: tuple[int, ...] = (20, 26, 34),
 ) -> list[dict[str, Any]]:
-    """Generate a 3-mesh Richardson grid-independence study using RapidFOAM's planner."""
+    """Generate a Richardson grid-independence study using RapidFOAM's planner.
+
+    Every mesh keeps the refinement levels of the coarsest one, so all cell sizes shrink by the
+    same ratio. Left to ``auto_size``, each mesh would choose its own levels and the wing surface
+    could get coarser while the background gets finer.
+    """
     import json
 
     from rapidfoam.casegen.builder import build_case_from_dict
@@ -558,6 +576,24 @@ def generate_grid_study_cases(
     )
     # Grid study varies cells_per_length; clear pinned base_cell_size so each rung scales cleanly
     cfg_base.setdefault("mesh_params", {}).pop("base_cell_size", None)
+
+    coarsest = min(levels)
+    coarse_mesh = {k: v for k, v in cfd_cfg.mesh_params.items() if k != "base_cell_size"}
+    coarse_mesh["cells_per_length"] = coarsest
+    coarse_plan = preview_rapidfoam_plan(
+        design,
+        replace(cfd_cfg, base_cell_size=None, mesh_params=coarse_mesh),
+        stl_paths,
+        fidelity=base_preset,
+    )
+    regions = cfg_base.setdefault("mesh_regions", {})
+    for part in coarse_plan["per_surface"]:
+        regions[part["name"]] = {
+            **(regions.get(part["name"]) or {}),
+            "surface_level": part["surface_level"],
+            "edge_level": part["edge_level"],
+        }
+
     base_cfg_path = root / f"{base_name}_base_config.json"
     base_cfg_path.write_text(json.dumps(cfg_base, indent=2), encoding="utf-8")
 
@@ -567,14 +603,32 @@ def generate_grid_study_cases(
         base_name=base_name,
         levels=levels,
         out_dir=root / "configs",
-        co_refine_surface=co_refine_surface,
+        co_refine_surface=False,
         preset=preset_block,
     )
+    coarse_cap = float(cfd_cfg.mesh_params.get("maxGlobalCells") or preset_block["maxGlobalCells"])
+    coarse_mem = str(cfd_cfg.slurm.get("mem_per_cpu") or preset_block["slurm_mem_per_cpu"])
 
     generated: list[dict[str, Any]] = []
     for var in variants:
         v_cfg_path = Path(var["config_path"])
         v_cfg = json.loads(v_cfg_path.read_text(encoding="utf-8"))
+        ratio = var["cells_per_length"] / coarsest
+        # Cells grow by at most ratio^3, so a mesh reaches this cap only if the coarsest reached its own.
+        cap = math.ceil(coarse_cap * ratio**3)
+        v_cfg["overrides"]["mesh_params"]["maxGlobalCells"] = cap
+        slurm = v_cfg["overrides"].setdefault("slurm", {})
+        slurm["mem_per_cpu"] = _scale_memory(coarse_mem, ratio**_GRID_CELL_GROWTH)
+        if cfd_cfg.slurm.get("time") in (None, "", "auto"):
+            slurm["time"] = estimate_slurm_walltime(
+                base_preset,
+                n_procs=int(v_cfg["parallel"]["n_procs"]),
+                end_time=v_cfg["overrides"]["solver"]["end_time"],
+                max_cells=cap,
+            )
+        else:
+            slurm["time"] = cfd_cfg.slurm["time"]
+        v_cfg_path.write_text(json.dumps(v_cfg, indent=4) + "\n", encoding="utf-8")
         v_name = str(var.get("case_name") or v_cfg.get("case_name") or v_cfg_path.stem)
         case_dir = root / v_name
         build_case_from_dict(

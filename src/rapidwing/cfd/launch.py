@@ -79,7 +79,6 @@ def launch(spec: dict[str, Any], runner: CaseRunner | None = None) -> list[dict[
             base_name=spec["name"],
             base_preset=spec["base_preset"],
             levels=tuple(spec["levels"]),
-            co_refine_surface=spec["co_refine_surface"],
         )
     else:
         case_dir = out_dir / "case"

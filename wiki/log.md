@@ -26,3 +26,8 @@ run is generated there, with code synced from this computer per version.
 
 Corrected the shared-folder, `.venv`, node speed and CI lint notes, and the list of RapidFOAM import
 exceptions. Added the uncommitted-edits warning, the missing modules, scripts and folders.
+
+## [2026-12-22] auto | Grid studies pin refinement levels
+
+Added to the domain conventions why a grid study keeps the coarsest mesh's levels, and how its cell
+limit and memory grow.

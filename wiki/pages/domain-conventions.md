@@ -74,6 +74,11 @@ _Updated: 2026-12-22 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   RapidFOAM's fixed preset (standard: 8 h) ignores core count: a 20M-cell standard run on 16
   ranks takes ~31 s/iteration (~23 h for 2500 iterations) and timed out. The cost constants
   were measured on the cluster; a pinned `slurm.time` is passed through unchanged.
+- **Grid studies pin the coarsest mesh's refinement levels** (`generate_grid_study_cases`, through
+  `mesh_regions`). `auto_size` picks levels from the base cell, so on its own it lowers them as the
+  background gets finer, and the wing surface can end up coarser. The cap grows with ratio^3 and memory
+  with ratio^2.5 (cell count estimated from a 6.1M-cell `fast` run). With the default `fast` 20/26/34, the
+  20 mesh is the same as a normal `fast` run.
 
 ## Feasibility and provenance
 - **Feasibility policy (`evaluate_trial`):**

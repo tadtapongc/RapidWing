@@ -589,7 +589,7 @@
                   <span>Richardson grid-independence study (3 meshes)</span>
                 </h4>
                 <div class="muted" style="margin-bottom:8px;">
-                  Generates 3 cases from the current wing, varying <strong>only</strong> background resolution (<code>cells_per_length</code>) while pinning physics, layers, and iterations.
+                  Generates 3 cases from the current wing, making <strong>every</strong> cell smaller by the same ratio (<code>cells_per_length</code>) while pinning physics, refinement levels, layer count and iterations. The time and memory limits grow with the mesh.
                 </div>
                 <div class="mini-grid-2">
                   <div class="form-field">
@@ -599,21 +599,14 @@
                   <div class="form-field">
                     <label>Pinned base preset</label>
                     <select id="cfd-grid-base-preset">
-                      <option value="fast">fast (1000 iterations)</option>
-                      <option value="standard" selected>standard (2500 iterations)</option>
+                      <option value="fast" selected>fast (1000 iterations)</option>
+                      <option value="standard">standard (2500 iterations)</option>
                       <option value="fine">fine (2500 iterations)</option>
                     </select>
                   </div>
                   <div class="form-field">
                     <label>Levels (cells/length)</label>
-                    <input type="text" id="cfd-grid-levels" value="20, 30, 45" placeholder="20, 30, 45">
-                  </div>
-                  <div class="form-field">
-                    <label>Co-refine surface levels</label>
-                    <select id="cfd-grid-corefine">
-                      <option value="false" selected>Off (clean background ladder)</option>
-                      <option value="true">On (+0 / +1 / +2 surface)</option>
-                    </select>
+                    <input type="text" id="cfd-grid-levels" value="20, 26, 34" placeholder="20, 26, 34">
                   </div>
                 </div>
                 <div class="toolbar-row" style="margin-top:8px; justify-content:flex-end;">

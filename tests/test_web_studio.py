@@ -466,11 +466,57 @@ def test_studio_cfd_plan_preview_and_grid_study(tmp_path) -> None:
         base_name="rw_test_grid",
         base_preset="fast",
         levels=(16, 24),
-        co_refine_surface=False,
     )
     assert len(cases) == 2
     for c in cases:
         assert (tmp_path / "grid" / c["case_name"] / "system" / "blockMeshDict").is_file()
+
+
+def test_grid_study_refines_every_cell_size_by_the_same_ratio(tmp_path) -> None:
+    """Each mesh used to choose its own surface levels, and the finest passed the cell cap unrefined."""
+    from rapidwing.cad.stl_builder import export_wing_stls
+    from rapidwing.cfd.rapidfoam_adapter import generate_case, generate_grid_study_cases
+    from rapidwing.geometry.wing import build_wing_geometry
+    from rapidwing.schema import StudyConfig
+    from rapidwing.web.state import STUDIES_DIR
+
+    raw = json.loads((STUDIES_DIR / "rear_wing_3elem.json").read_text(encoding="utf-8"))
+    raw["cfd"]["mesh_regions"] = {"flap2": {"n_layers": 5}}
+    study = StudyConfig.from_dict(raw)
+    design = study.build_design()
+    stl_paths, _ = export_wing_stls(build_wing_geometry(design), tmp_path / "stl", verify=False)
+
+    def _grid(name, cfd):
+        cases = generate_grid_study_cases(design, cfd, stl_paths, tmp_path / name, base_name="g")
+        return [json.loads((Path(c["case_dir"]) / "case_config.json").read_text(encoding="utf-8")) for c in cases]
+
+    rungs = _grid("grid", study.cfd)
+    normal_dir = generate_case(design, study.cfd, stl_paths, tmp_path / "normal", fidelity="fast")
+    normal = json.loads((normal_dir / "case_config.json").read_text(encoding="utf-8"))
+
+    def _levels(cfg):
+        return {
+            name: (part["surface_level"], part["edge_level"])
+            for name, part in cfg["mesh_params"]["surface_levels"].items()
+        }
+
+    # The coarsest mesh is a normal fast run, and the others keep its levels.
+    assert rungs[0]["mesh_params"]["base_cell_size"] == normal["mesh_params"]["base_cell_size"]
+    assert [_levels(r) for r in rungs] == [_levels(normal)] * 3
+    assert all(r["mesh_params"]["layer_overrides"] == {"flap2": 5} for r in rungs)
+
+    def _headroom(cfg):
+        blocks = cfg["mesh_params"]["block_cells"]
+        return cfg["mesh_params"]["maxGlobalCells"] / (blocks[0] * blocks[1] * blocks[2])
+
+    assert rungs[0]["mesh_params"]["maxGlobalCells"] == normal["mesh_params"]["maxGlobalCells"]
+    assert [_headroom(r) for r in rungs] == pytest.approx([_headroom(normal)] * 3, rel=0.05)
+    assert [r["slurm"]["mem_per_cpu"] for r in rungs] == ["2G", "4G", "8G"]
+    assert [r["slurm"]["time"] for r in rungs] == [normal["slurm"]["time"], "19:00:00", "1-16:00:00"]
+
+    # A time limit set in the study is kept.
+    raw["cfd"]["slurm"]["time"] = "12:00:00"
+    assert {r["slurm"]["time"] for r in _grid("timed", StudyConfig.from_dict(raw).cfd)} == {"12:00:00"}
 
 
 def test_cluster_root_stays_posix_on_windows(tmp_path, monkeypatch) -> None:
