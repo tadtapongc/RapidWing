@@ -589,7 +589,7 @@
                   <span>Richardson grid-independence study (3 meshes)</span>
                 </h4>
                 <div class="muted" style="margin-bottom:8px;">
-                  Generates 3 cases from the current wing, making <strong>every</strong> cell smaller by the same ratio (<code>cells_per_length</code>) while pinning physics, refinement levels, layer count and iterations. The time and memory limits grow with the mesh.
+                  Generates 3 cases from the current wing, making the background cells smaller by the same ratio (<code>cells_per_length</code>) while pinning physics, refinement level ranges, layer count and iterations. The time and memory limits grow with the mesh. <strong>Known problem:</strong> the wing surface cells do not shrink evenly yet, so compare the forces but don't calculate a Richardson estimate.
                 </div>
                 <div class="mini-grid-2">
                   <div class="form-field">

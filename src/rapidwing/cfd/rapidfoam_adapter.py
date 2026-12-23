@@ -555,9 +555,11 @@ def generate_grid_study_cases(
 ) -> list[dict[str, Any]]:
     """Generate a Richardson grid-independence study using RapidFOAM's planner.
 
-    Every mesh keeps the refinement levels of the coarsest one, so all cell sizes shrink by the
-    same ratio. Left to ``auto_size``, each mesh would choose its own levels and the wing surface
-    could get coarser while the background gets finer.
+    Every mesh keeps the refinement level settings of the coarsest one. Left to ``auto_size``, each
+    mesh would choose its own levels and the wing surface could get coarser while the background gets
+    finer. Known problem: the background cells shrink by the same ratio, but snappyHexMesh still
+    chooses within each surface's level range, so the wing surface does not refine evenly. Don't
+    calculate a Richardson estimate from these meshes yet.
     """
     import json
 

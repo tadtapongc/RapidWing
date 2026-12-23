@@ -1,6 +1,6 @@
 # Domain conventions and gotchas
 
-_Updated: 2026-12-22 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geometry/`, `src/rapidwing/cfd/`_
+_Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geometry/`, `src/rapidwing/cfd/`_
 
 ## Coordinates
 - Flow goes toward **−z**: the LE points to +z and the TE to −z.
@@ -79,6 +79,14 @@ _Updated: 2026-12-22 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   background gets finer, and the wing surface can end up coarser. The cap grows with ratio^3 and memory
   with ratio^2.5 (cell count estimated from a 6.1M-cell `fast` run). With the default `fast` 20/26/34, the
   20 mesh is the same as a normal `fast` run.
+- **A grid study does not refine the wing surface evenly yet**, so don't calculate an observed order or a
+  Richardson estimate from it. The pinned levels are a range (mainplane and endplate 3 to 5, flaps 3 to 6 in
+  the run below), and snappyHexMesh picks within it by a curvature check that depends on cell size. In the
+  first real study (`grid_flap2_50`, 50° flap2, 20/26/34) the background scaled correctly, but the endplate
+  had 234k, 761k and 621k faces (even refinement: 234k, 396k, 677k) and the mainplane 68k, 82k and 102k
+  (even: 68k, 115k, 196k). `test_grid_study_refines_every_cell_size_by_the_same_ratio` compares settings,
+  not meshes, so it doesn't catch this. The runs still work as a sensitivity check: from 20 to 34,
+  downforce rose 0.9% and drag 0.7%.
 
 ## Feasibility and provenance
 - **Feasibility policy (`evaluate_trial`):**

@@ -31,3 +31,8 @@ exceptions. Added the uncommitted-edits warning, the missing modules, scripts an
 
 Added to the domain conventions why a grid study keeps the coarsest mesh's levels, and how its cell
 limit and memory grow.
+
+## [2026-12-24] auto | Grid studies don't refine the surface evenly
+
+Corrected the domain conventions after the first real grid study: pinned level ranges still give uneven
+wing surface cells, so no Richardson estimate can be taken from them yet.
