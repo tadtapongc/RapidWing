@@ -31,12 +31,13 @@ _FIDELITY_RUN_SIZE: dict[str, tuple[int, int]] = {
     "fine": (2500, 32_000_000),
 }
 
-# Walltime cost model, measured on the CU eScience cluster (16 ranks, 3-element rear wing):
-# standard meshed 20.9M cells in ~77 min and solved at ~31 s/iteration (2.4e-5 core-s per
-# cell-iteration); fast solved 4.1M cells at ~8.3 s/iteration (3.2e-5). Cell count is taken
-# as snappyHexMesh's maxGlobalCells cap, which standard runs reach.
-_SOLVE_CORE_SECONDS_PER_CELL_ITER = 3.3e-5
-_MESH_CORE_SECONDS_PER_CELL = 3.6e-3
+# Walltime cost model, measured on the CU eScience cluster (16 ranks, 3-element rear wing). A job
+# can land on any node, so the constants are for the slowest one, cpu-x3850x6-01: 6M to 20M cells
+# solved at 3.5e-5 to 4.5e-5 core-s per cell-iteration and usually meshed at 4.3e-3 to 5.5e-3
+# core-s per cell (9.2e-3 once). cpu-sr850-01 is about half that. Cell count is taken as
+# snappyHexMesh's maxGlobalCells cap, which standard runs reach.
+_SOLVE_CORE_SECONDS_PER_CELL_ITER = 4.5e-5
+_MESH_CORE_SECONDS_PER_CELL = 5.5e-3
 _WALLTIME_OVERHEAD_S = 1800.0
 _WALLTIME_SAFETY = 1.25
 _WALLTIME_MIN_S = 4 * 3600

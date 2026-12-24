@@ -512,7 +512,7 @@ def test_grid_study_refines_every_cell_size_by_the_same_ratio(tmp_path) -> None:
     assert rungs[0]["mesh_params"]["maxGlobalCells"] == normal["mesh_params"]["maxGlobalCells"]
     assert [_headroom(r) for r in rungs] == pytest.approx([_headroom(normal)] * 3, rel=0.05)
     assert [r["slurm"]["mem_per_cpu"] for r in rungs] == ["2G", "4G", "8G"]
-    assert [r["slurm"]["time"] for r in rungs] == [normal["slurm"]["time"], "19:00:00", "1-16:00:00"]
+    assert [r["slurm"]["time"] for r in rungs] == [normal["slurm"]["time"], "1-01:00:00", "2-07:00:00"]
 
     # A time limit set in the study is kept.
     raw["cfd"]["slurm"]["time"] = "12:00:00"

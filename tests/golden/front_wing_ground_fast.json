@@ -64,7 +64,7 @@
       "OpenMPI/4.1.4-GCC-11.3.0"
     ],
     "openfoam_source": "$HOME/OpenFOAM/OpenFOAM-v2606/etc/bashrc",
-    "time": "09:00:00"
+    "time": "12:00:00"
   },
   "snap": {
     "multiRegionFeatureSnap": true

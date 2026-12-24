@@ -352,6 +352,15 @@ def test_walltime_covers_the_measured_standard_run() -> None:
     assert _walltime_hours(estimate_slurm_walltime("fine", n_procs=1)) == 14 * 24
 
 
+def test_walltime_leaves_a_margin_on_the_slowest_node() -> None:
+    """Measured on cpu-x3850x6-01 (16 ranks, Dec 2026): up to 45 core-us per cell and iteration, and
+    5.5 core-ms per cell to mesh. A run that hits its limit is recorded as a failed design."""
+    for fidelity, end_time, cells in (("standard", 2500, 20e6), ("fast", 1000, 10e6)):
+        slowest_hours = (cells * end_time * 45e-6 + cells * 5.5e-3) / 16 / 3600
+        limit = _walltime_hours(estimate_slurm_walltime(fidelity, n_procs=16, end_time=end_time, max_cells=cells))
+        assert limit >= 1.2 * slowest_hours, fidelity
+
+
 def test_config_sets_walltime_unless_the_study_pins_it() -> None:
     study = StudyConfig.from_json(STUDY_PATH)
     design = study.build_design()

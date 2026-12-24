@@ -73,7 +73,8 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   fidelity's `maxGlobalCells`, divided by `n_procs`, plus 25% margin, clamped to 4 h - 14 days.
   RapidFOAM's fixed preset (standard: 8 h) ignores core count: a 20M-cell standard run on 16
   ranks takes ~31 s/iteration (~23 h for 2500 iterations) and timed out. The cost constants
-  were measured on the cluster; a pinned `slurm.time` is passed through unchanged.
+  are those of the slowest node (cpu-x3850x6-01, up to 45 core-µs per cell and iteration; about twice
+  cpu-sr850-01), because a timeout is recorded as a failed design; a pinned `slurm.time` is passed through unchanged.
 - **Grid studies pin the coarsest mesh's refinement levels** (`generate_grid_study_cases`, through
   `mesh_regions`). `auto_size` picks levels from the base cell, so on its own it lowers them as the
   background gets finer, and the wing surface can end up coarser. The cap grows with ratio^3 and memory

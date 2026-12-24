@@ -46,3 +46,7 @@ when it cannot build a finished design. Found in the first detached optimizer ru
 
 Added the `JOB_LOST` state and the stop rule to optimization and execution, the architecture tables and
 the glossary.
+
+## [2026-12-24] auto | Time limits fit the slowest node
+
+Updated the walltime note in the domain conventions with speeds measured on cpu-x3850x6-01.

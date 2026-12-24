@@ -45,6 +45,9 @@ releases yet; users install from git. Earlier changes are in the git history.
 - Studio: the light theme. The exported design report stays white for printing.
 
 ### Fixed
+- SLURM: the automatic time limit is now based on the slowest cluster node, so a full run fits there with a
+  margin. On 16 cores, `standard` goes from 38 to 52 hours and `fast` from 9 to 12. Before, a `standard`
+  run on that node could hit the limit and count as a failed design.
 - Optimizer: a cancelled job, or one lost to node failures, no longer counts as a bad design. The trial is
   marked `JOB_LOST`, uses no trial from the budget and is not shown to the optimizer, so another design
   runs in its place. Exploration stops with the reason when several jobs in a row are lost (at least 3, or
