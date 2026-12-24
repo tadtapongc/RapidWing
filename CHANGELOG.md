@@ -45,6 +45,9 @@ releases yet; users install from git. Earlier changes are in the git history.
 - Studio: the light theme. The exported design report stays white for printing.
 
 ### Fixed
+- Optimizer on the cluster: BoTorch in the container could not see the airfoil files, so it rejected every
+  design and the study quietly continued with random (Sobol) designs only. The airfoil folder is now
+  mounted, and a container that cannot build an already finished design stops the study with the reason.
 - Grid study: every mesh now keeps the refinement level settings of the coarsest one. Before, the wing
   surface could get coarser on a finer mesh, and the finest mesh passed the cell limit before the wing
   was refined. The cell, time and memory limits now grow with the mesh. Known problem: the background

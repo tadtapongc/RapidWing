@@ -1,6 +1,6 @@
 # Optimization and execution
 
-_Updated: 2026-12-22 · Sources: `src/rapidwing/optimize/`, `src/rapidwing/cfd/runner.py`, `container/README.md`_
+_Updated: 2026-12-24 · Sources: `src/rapidwing/optimize/`, `src/rapidwing/cfd/runner.py`, `container/README.md`_
 
 ## Stages (`optimize/driver.py`)
 
@@ -94,7 +94,9 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
   JSON files in a temp dir (`StudyConfig.to_dict`, `TrialRecord` as a dict). Orchestration stays
   native because `sbatch` is not in the image and `study.db` has one writer. The image holds
   libraries only; RapidWing/RapidFOAM are mounted from the host (from the Studio: the copy it
-  uploads, see [studio](studio.md)), so code changes need no rebuild.
+  uploads, see [studio](studio.md)), so code changes need no rebuild. `airfoils/` is outside `src/` and
+  is mounted separately: without it every geometry check in the image fails. The worker refuses
+  (`ContainerError`) when it finds no candidate and cannot build an already finished design.
   `--cleanenv` keeps the host module environment (`LD_LIBRARY_PATH`) out.
   `ContainerProposer` raises on any failure, and the worker refuses when BoTorch can't import
   in the image, rather than letting a silent fallback be recorded as `qlognehvi@container`.

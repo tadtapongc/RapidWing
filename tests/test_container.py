@@ -14,6 +14,7 @@ from typing import Sequence
 
 import pytest
 
+from rapidwing.geometry.airfoil import DEFAULT_AIRFOIL_DIR
 from rapidwing.optimize.container import (
     APPTAINER_ENV_VAR,
     ENV_VAR,
@@ -112,7 +113,8 @@ def test_command_isolates_host_environment_and_mounts_sources() -> None:
     src_dirs = env.source_dirs()
     assert src_dirs and pythonpath == "PYTHONPATH=" + ":".join(src_dirs)
     binds = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--bind"]
-    assert binds == [*src_dirs, "/tmp/req"]
+    # The airfoil files are outside src/. Without them every design fails its geometry check in the image.
+    assert binds == [*src_dirs, str(DEFAULT_AIRFOIL_DIR), "/tmp/req"]
     assert cmd[-4:] == ["/work/rw-env", "python3", "-m", "x"]
 
 
@@ -140,6 +142,17 @@ def test_container_failure_is_loud_not_a_silent_fallback() -> None:
     study = StudyConfig.from_json(STUDY_PATH)
     prop = ContainerProposer(_FailingEnv(image="bad"), inner="scipy")
     with pytest.raises(ContainerError, match="boom"):
+        prop.propose(study, DesignSpaceCodec(study.design_space), _history(study), [], n_candidates=1)
+
+
+def test_container_that_cannot_build_a_finished_design_is_an_error() -> None:
+    # As when the airfoil files are missing in the image: every design is rejected there, and an empty
+    # answer would let the driver carry on with Sobol designs only.
+    raw = json.loads(STUDY_PATH.read_text(encoding="utf-8"))
+    raw["elements"][0]["airfoil"] = "rapidwing_no_such_airfoil"
+    study = StudyConfig.from_dict(raw)
+    prop = ContainerProposer(_LocalEnv(image="local"), inner="scipy")
+    with pytest.raises(ContainerError, match="rapidwing_no_such_airfoil"):
         prop.propose(study, DesignSpaceCodec(study.design_space), _history(study), [], n_candidates=1)
 
 

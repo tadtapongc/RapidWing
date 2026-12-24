@@ -9,7 +9,8 @@ and SolidWorks STEP export. Orchestration stays native, because SLURM's ``sbatch
 available inside the image and the NFS-safe SQLite store is written by one host process.
 
 The image holds third-party libraries only. RapidWing and RapidFOAM are mounted from the
-host checkouts through ``PYTHONPATH``, so code changes need no image rebuild.
+host checkouts through ``PYTHONPATH``, and the airfoil files next to them, so code changes need
+no image rebuild.
 
 Select an image with ``--container PATH`` or the ``RAPIDWING_CONTAINER`` environment
 variable. ``RAPIDWING_APPTAINER`` names the ``apptainer`` executable when it is not on ``PATH``
@@ -32,6 +33,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
+
+from rapidwing.geometry.airfoil import DEFAULT_AIRFOIL_DIR
 
 if TYPE_CHECKING:
     from rapidwing.optimize.store import TrialRecord
@@ -93,11 +96,12 @@ class ContainerEnv:
 
         ``--cleanenv`` keeps the host's module environment (``LD_LIBRARY_PATH`` from GCCcore,
         ``PYTHONPATH``) out of the image, where it would load host libraries into a newer
-        glibc. Only ``PYTHONPATH`` for the mounted sources is passed in.
+        glibc. Only ``PYTHONPATH`` for the mounted sources is passed in. The airfoil files are
+        outside ``src/``, so they are mounted too: without them no design can be built.
         """
         src = self.source_dirs()
         cmd = [self.apptainer, "exec", "--cleanenv", "--env", "PYTHONPATH=" + ":".join(src)]
-        for b in dict.fromkeys([*src, *binds]):
+        for b in dict.fromkeys([*src, str(DEFAULT_AIRFOIL_DIR), *binds]):
             cmd += ["--bind", b]
         return [*cmd, self.image, self.python, *args]
 

@@ -32,7 +32,7 @@ def _check(modules: list[str]) -> int:
 
 
 def _propose(req_path: str, resp_path: str) -> int:
-    from rapidwing.optimize.driver import DesignSpaceCodec, build_proposer
+    from rapidwing.optimize.driver import DesignSpaceCodec, _check_geometry_valid, build_proposer
     from rapidwing.optimize.store import TrialRecord
     from rapidwing.schema import StudyConfig
 
@@ -48,6 +48,14 @@ def _propose(req_path: str, resp_path: str) -> int:
         print(f"BoTorch is not usable in this image (fell back to {proposer.name})", file=sys.stderr)
         return 3
     cands = proposer.propose(study, codec, history, running, int(req["n_candidates"]))
+    finished = [t for t in history if t.state == "COMPLETE"]
+    if not cands and finished:
+        # The host built this design, so if it fails here the image is missing something (such as the
+        # airfoil files). An empty answer would let the study carry on with Sobol designs only.
+        ok, reason, _metrics = _check_geometry_valid(study, finished[-1].params)
+        if not ok:
+            print(f"a finished design cannot be built in this image: {reason}", file=sys.stderr)
+            return 4
     Path(resp_path).write_text(
         json.dumps({"proposer": proposer.name, "candidates": cands}), encoding="utf-8"
     )

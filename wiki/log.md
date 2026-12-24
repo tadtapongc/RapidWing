@@ -36,3 +36,8 @@ limit and memory grow.
 
 Corrected the domain conventions after the first real grid study: pinned level ranges still give uneven
 wing surface cells, so no Richardson estimate can be taken from them yet.
+
+## [2026-12-24] auto | Airfoil files in the container
+
+Added to optimization and execution that `airfoils/` is mounted in the image, and that the worker refuses
+when it cannot build a finished design. Found in the first detached optimizer run.
