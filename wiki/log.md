@@ -41,3 +41,8 @@ wing surface cells, so no Richardson estimate can be taken from them yet.
 
 Added to optimization and execution that `airfoils/` is mounted in the image, and that the worker refuses
 when it cannot build a finished design. Found in the first detached optimizer run.
+
+## [2026-12-24] auto | Lost jobs are not bad designs
+
+Added the `JOB_LOST` state and the stop rule to optimization and execution, the architecture tables and
+the glossary.

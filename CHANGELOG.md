@@ -45,6 +45,11 @@ releases yet; users install from git. Earlier changes are in the git history.
 - Studio: the light theme. The exported design report stays white for printing.
 
 ### Fixed
+- Optimizer: a cancelled job, or one lost to node failures, no longer counts as a bad design. The trial is
+  marked `JOB_LOST`, uses no trial from the budget and is not shown to the optimizer, so another design
+  runs in its place. Exploration stops with the reason when several jobs in a row are lost (at least 3, or
+  `max_concurrent` if larger), so cancelling every job stops the study; start it again to continue. Jobs
+  that hit the time or memory limit still count as failed designs.
 - Optimizer on the cluster: BoTorch in the container could not see the airfoil files, so it rejected every
   design and the study quietly continued with random (Sobol) designs only. The airfoil folder is now
   mounted, and a container that cannot build an already finished design stops the study with the reason.

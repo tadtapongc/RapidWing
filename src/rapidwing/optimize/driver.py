@@ -17,7 +17,7 @@ from scipy.stats.qmc import Sobol
 from rapidwing.cad.stl_builder import export_wing_stls
 from rapidwing.cfd.evaluator import TrialResult, evaluate_trial
 from rapidwing.cfd.rapidfoam_adapter import generate_case
-from rapidwing.cfd.runner import CaseRunner, RunHandle
+from rapidwing.cfd.runner import CaseRunner, RunHandle, job_was_lost
 from rapidwing.geometry.constraints import validate_wing_geometry
 from rapidwing.geometry.wing import build_wing_geometry
 from rapidwing.optimize.container import WORKER as CONTAINER_WORKER
@@ -693,6 +693,13 @@ def describe_sampler(sampler_name: str = "auto", *, container: ContainerEnv | No
 # An empty Sobol search doubles its sample each time, so 8 rounds check thousands of designs.
 _MAX_FRUITLESS_ROUNDS = 8
 
+# Exploration stops submitting after this many lost jobs in a row (or ``max_concurrent``, if
+# larger): the cluster is broken or someone cancelled the study, and lost jobs use no budget.
+_MIN_LOST_JOBS_TO_STOP = 3
+
+# Outcomes that say something about the design. Any other status is a run that did not finish.
+_VERDICT_STATUSES = frozenset({"converged", "completed", "diverged"})
+
 CaseBuilderFn = Callable[[WingDesign, StudyConfig, Path, str, str], Path]
 EvaluatorFn = Callable[[Path, StudyConfig], TrialResult]
 
@@ -750,6 +757,7 @@ class OptimizationDriver:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.runner = runner
         self.poll_interval_s = poll_interval_s
+        self._lost_in_a_row = 0
         self.codec = DesignSpaceCodec(study.design_space)
         self.warmup_proposer = SobolProposer(seed=seed)
         self.active_proposer = build_proposer(
@@ -932,8 +940,8 @@ class OptimizationDriver:
 
         - ``PENDING`` (never submitted): discarded so the design can be retried.
         - ``RUNNING`` with a re-attachable job (SLURM): polled again like any active trial.
-        - ``RUNNING`` without one (local runs): the case is evaluated as it stands. A usable
-          or diverged result is recorded; anything else (killed before finishing) is
+        - ``RUNNING`` without one (local runs): the case is evaluated as it stands. A finished
+          or diverged run is recorded; anything else (killed before finishing) is
           discarded, because an interrupted run says nothing about the design and must
           not train the feasibility model or use up the CFD budget.
 
@@ -955,7 +963,7 @@ class OptimizationDriver:
                 n_reattached += 1
                 continue
             eval_res = self._safe_evaluate(Path(rec.case_dir))
-            if eval_res.usable or eval_res.status == "diverged":
+            if eval_res.status in _VERDICT_STATUSES:
                 self.store.record_cfd_result(rec.trial_id, eval_res)
                 n_recorded += 1
             else:
@@ -984,7 +992,8 @@ class OptimizationDriver:
             if run_res is None:
                 continue
             done_ids.append(tid)
-            if run_res.state in {"COMPLETED", "FAILED"}:
+            lost = job_was_lost(run_res.state, run_res.exit_code)
+            if lost or run_res.state in {"COMPLETED", "FAILED"}:
                 eval_res = self._safe_evaluate(handle.case_dir)
             else:
                 eval_res = TrialResult(
@@ -995,6 +1004,16 @@ class OptimizationDriver:
                     feasible=False,
                     infeasible_reason=f"runner_{run_res.state.lower()}",
                 )
+            if lost and eval_res.status not in _VERDICT_STATUSES:
+                # Stopped before the solver finished: no verdict on the design.
+                reason = f"job_{run_res.state.split()[0].lower()}"
+                if run_res.state == "FAILED":
+                    reason += f"(exit {run_res.exit_code})"
+                log.warning("Trial %d: job %s was lost (%s)", tid, handle.job_id, reason)
+                finished.append(self.store.record_lost_job(tid, reason))
+                self._lost_in_a_row += 1
+                continue
+            self._lost_in_a_row = 0
             updated = self.store.record_cfd_result(tid, eval_res)
             finished.append(updated)
             self._prune_after_eval(updated, eval_res, handle)
@@ -1012,6 +1031,8 @@ class OptimizationDriver:
 
         active = self._recover_orphans("explore")
         fruitless_rounds = 0
+        self._lost_in_a_row = 0
+        max_lost = max(_MIN_LOST_JOBS_TO_STOP, max_conc)
 
         while True:
             if active:
@@ -1023,8 +1044,18 @@ class OptimizationDriver:
             if remaining <= 0 and not active:
                 break
 
+            # Jobs still running are waited for first; one that finishes lets the study go on.
+            too_many_lost = self._lost_in_a_row >= max_lost
+            if too_many_lost and not active:
+                last = self.store.list_trials(self.study.study_name, stage="explore", states=("JOB_LOST",))[-1]
+                raise RuntimeError(
+                    f"{self._lost_in_a_row} jobs in a row were cancelled or lost to node failures "
+                    f"(last: job {last.job_id}, {last.infeasible_reason}). Nothing is running; "
+                    "start the study again in the same folder to continue it."
+                )
+
             can_submit = False
-            if remaining > 0:
+            if remaining > 0 and not too_many_lost:
                 if dispatch == "async":
                     can_submit = len(active) < max_conc
                 else:

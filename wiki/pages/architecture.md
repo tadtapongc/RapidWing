@@ -38,7 +38,7 @@ schema  ←  geometry  ←  cad  ←  cfd  ←  optimize  ←  cli / web
 8. **`CaseRunner.submit()/poll()`** using `LocalRunner`, `SlurmRunner` or `SshSlurmRunner`.
 9. **`evaluate_trial(case_dir)`** (`cfd/evaluator.py`) → `TrialResult` with forces, noise
    stats and a `feasible` verdict.
-10. **`StudyStore.record_cfd_result()`** stores the trial as `COMPLETE` (feasible) or `CFD_FAILED`.
+10. **`StudyStore.record_cfd_result()`** stores the trial as `COMPLETE` (feasible) or `CFD_FAILED`; a cancelled or node-failure job that never finished goes to `record_lost_job()` (`JOB_LOST`).
 
 `OptimizationDriver._default_case_builder` performs steps 4, 6 and 7. You can inject your
 own via `case_builder_fn` / `evaluator_fn`, which is how the tests mock CFD.
@@ -64,7 +64,7 @@ What happens around a trial (stages, resuming, runners) is on
 | `cfd/evaluator.py` | `evaluate_trial` → `TrialResult`. `compute_series_stats` gives `(mean, std_pct, drift_pct, sem)` with a lag-1 autocorrelation effective sample size. |
 | `cfd/runner.py` | `CaseRunner` ABC: `submit` → `RunHandle`, `poll` → `RunResult` or `None` while running, `cancel`, `wait`, and `reattach(case_dir, job_id)` → `RunHandle`, or `None` if jobs can't be tracked across processes. |
 | `cfd/screen_2d.py` | Stage 0 2D Gmsh + `simpleFoam` cases and `lift_2d_bounds_to_3d` (adds an upper AoA margin, CLI default 8°). |
-| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, or `GEO_INFEASIBLE`. Deduplication uses `find_by_provenance` (plus `find_same_setup` for verify/multipoint). `discard_trial` deletes a row that never produced a verdict. |
+| `optimize/store.py` | `StudyStore(db)`: SQLite tables `studies` and `trials`. States are `PENDING → RUNNING → COMPLETE / CFD_FAILED`, `GEO_INFEASIBLE`, or `JOB_LOST` (job cancelled or lost with its node: no verdict). Deduplication uses `find_by_provenance` (plus `find_same_setup` for verify/multipoint). `discard_trial` deletes a row that never produced a verdict. |
 | `optimize/objectives.py` | `pareto_front`, `compute_hypervolume_2d`, `lap_time_score` (`J = DF − k·Drag`), `select_top_k_for_verification`, `fidelity_rank_correlation`. |
 | `optimize/container.py` | `ContainerEnv(image)`: `resolve(value)` (argument, else `$RAPIDWING_CONTAINER`, else `None`), `command`/`run` (raises `ContainerError`), `has_modules`. `export_step_in_container`. Host side only. |
 | `optimize/container_worker.py` | Runs inside the image: `check`, `propose`, `export-step`. Never starts a container itself. |

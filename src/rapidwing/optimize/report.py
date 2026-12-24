@@ -397,13 +397,15 @@ def generate_study_report(
     # Markdown report
     n_geo_rej = sum(1 for t in explore if t.state == "GEO_INFEASIBLE")
     n_cfd_fail = sum(1 for t in explore if t.state == "CFD_FAILED")
+    n_lost = sum(1 for t in explore if t.state == "JOB_LOST")
+    lost_note = f"; {n_lost} job(s) lost to a cancel or node failure, not counted" if n_lost else ""
     md_lines = [
         f"# RapidWing Optimization Report — `{study.study_name}`",
         "",
         "## Study Summary",
         f"- **Stage 1 Exploration Trials (CFD):** {len(explore_feas) + n_cfd_fail} "
         f"(`{len(explore_feas)}` feasible, `{n_cfd_fail}` hidden-constraint CFD failures, "
-        f"`{n_geo_rej}` pre-CFD geometry rejections at 0 CFD cost)",
+        f"`{n_geo_rej}` pre-CFD geometry rejections at 0 CFD cost){lost_note}",
         f"- **Pareto Frontier Size:** {len(front)}",
         f"- **2D Hypervolume** (ref DF={ref_df:g} N, Drag={ref_dr:g} N): `{hv:.2f}`",
         f"- **Stage 2 Verified Trials:** {len(verify_feas)} / {len(verify)}",
@@ -464,6 +466,7 @@ def generate_study_report(
         "explore_feasible_count": len(explore_feas),
         "explore_cfd_failed_count": n_cfd_fail,
         "explore_geo_infeasible_count": n_geo_rej,
+        "explore_job_lost_count": n_lost,
         "pareto_count": len(front),
         "hypervolume_2d": hv,
         "verify_feasible_count": len(verify_feas),

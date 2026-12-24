@@ -58,8 +58,17 @@ handles trials that an earlier, interrupted process left `PENDING` or `RUNNING`:
 - `RUNNING`, and the runner can `reattach()` (both SLURM runners): polling resumes as if
   the job had just been submitted.
 - `RUNNING`, and the runner cannot reattach (`LocalRunner`): the case is evaluated as it
-  is on disk. A usable or diverged result is recorded. Anything else (the run was killed)
+  is on disk. A finished or diverged run is recorded. Anything else (the run was killed)
   is discarded, so it neither counts as a CFD failure nor uses up budget.
+
+**Lost jobs.** A job that was cancelled, or that still failed on a node after the runner's one retry
+(`runner.job_was_lost`), says nothing about the design. `_collect_finished` evaluates the case first,
+since the solver may already have finished; otherwise the trial becomes `JOB_LOST`. Those rows stay
+visible but use no budget, never reach a proposer, and don't block the same design. Because lost jobs are
+replaced, exploration stops submitting after `max(3, max_concurrent)` lost jobs in a row, waits for what
+is running, and raises `RuntimeError`; so cancelling every job stops the study, and restarting it
+continues. Verify and multipoint don't replace a lost job in the same run, but a restart does.
+`TIMEOUT` and `OUT_OF_MEMORY` still become `CFD_FAILED`, because the design can cause them.
 
 ## Execution modes
 

@@ -147,6 +147,7 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
 | Feasibility GP | Classifier GP that learns which regions crash or fail in CFD |
 | sem / drift / std | Standard error, half-window mean drift and oscillation of the force history, used for noise and convergence |
 | GEO_INFEASIBLE / CFD_FAILED | Trial rejected by the geometry gate / CFD ran but failed the feasibility policy |
+| JOB_LOST | Job cancelled or lost with its node before the solver finished: no verdict, no budget used, not shown to the optimizer |
 | DRS | Drag Reduction System: rear-wing top flap opened, checked in multipoint stage |
 | Braking dive | Front-wing off-design attitude: lower ride height plus nose-down pitch |
 | C_L·A, C_D·A | Lift/drag coefficient × area. What RapidFOAM's `cl`/`cd` mean when `Aref = 1` |

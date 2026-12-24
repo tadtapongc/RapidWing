@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS trials (
     study_name          TEXT NOT NULL,
     stage               TEXT NOT NULL,       -- 'explore' | 'verify'
     fidelity            TEXT NOT NULL,       -- 'fast' | 'standard' | 'fine'
-    state               TEXT NOT NULL,       -- 'PENDING' | 'RUNNING' | 'COMPLETE' | 'GEO_INFEASIBLE' | 'CFD_FAILED'
+    state               TEXT NOT NULL,       -- 'PENDING' | 'RUNNING' | 'COMPLETE' | 'GEO_INFEASIBLE' |
+                                         -- 'CFD_FAILED' | 'JOB_LOST'
     sampler             TEXT NOT NULL,
     params_json         TEXT NOT NULL,
     design_hash         TEXT NOT NULL,
@@ -440,6 +441,19 @@ class StudyStore:
         """
         self._conn.execute("DELETE FROM trials WHERE trial_id = ?", (trial_id,))
         self._conn.commit()
+
+    def record_lost_job(self, trial_id: int, reason: str) -> TrialRecord:
+        """Mark a trial whose job was cancelled or died with its node: no verdict on the design.
+
+        The row stays visible, but ``JOB_LOST`` uses no CFD budget, is not shown to the
+        proposers, and does not stop the same design from being submitted again.
+        """
+        self._conn.execute(
+            "UPDATE trials SET state = 'JOB_LOST', infeasible_reason = ?, updated_at = ? WHERE trial_id = ?",
+            (reason, time.time(), trial_id),
+        )
+        self._conn.commit()
+        return self.get_trial(trial_id)
 
     def record_cfd_result(self, trial_id: int, result: TrialResult) -> TrialRecord:
         state = "COMPLETE" if result.feasible else "CFD_FAILED"

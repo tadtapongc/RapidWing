@@ -294,6 +294,16 @@ def _is_retryable_failure(state: str, exit_code: int | None) -> bool:
     return upper in _RETRYABLE_SLURM_STATES or exit_code in (132, 4)
 
 
+def job_was_lost(state: str, exit_code: int | None) -> bool:
+    """True when a job ended for a reason that has nothing to do with the design it ran.
+
+    Cancelled (``sacct`` reports "CANCELLED by <uid>"), or a node failure that outlived the
+    runner's own retry. ``TIMEOUT`` and ``OUT_OF_MEMORY`` can come from the design's mesh or
+    convergence, so they are not lost jobs.
+    """
+    return state.upper().startswith("CANCELLED") or _is_retryable_failure(state, exit_code)
+
+
 class SlurmRunner(CaseRunner):
     """Submit and poll SLURM jobs directly on an HPC head node (with auto NODE_FAIL/SIGILL retry)."""
 

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from rapidwing.cfd.evaluator import TrialResult
-from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult, SlurmRunner, SshSlurmRunner
+from rapidwing.cfd.runner import CaseRunner, RunHandle, RunResult, SlurmRunner, SshSlurmRunner, job_was_lost
 from rapidwing.optimize.driver import (
     BoTorchQLogNEHVIProposer,
     DesignSpaceCodec,
@@ -882,3 +882,149 @@ def test_multipoint_uses_the_nominal_fidelity_and_is_reported(tmp_path: Path) ->
         assert by_id[r["off_design_trial_id"]]["nominal_trial_id"] == r["nominal_trial_id"]
         assert by_id[r["off_design_trial_id"]]["drag_reduction_pct"] == r["drag_reduction_pct"]
     assert "## Off-Design Check" in (run_dir / "report" / "report.md").read_text(encoding="utf-8")
+
+
+class _LosingRunner(MockAsyncRunner):
+    """SLURM-like backend: chosen jobs (by submission number) end without finishing."""
+
+    def __init__(self, lost: dict[int, tuple[str, int | None]] | None = None, *, lose_all: bool = False) -> None:
+        super().__init__(polls_to_finish=2)
+        self.lost = lost or {}
+        self.lose_all = lose_all
+
+    def poll(self, handle: RunHandle) -> RunResult | None:
+        res = super().poll(handle)
+        number = int(handle.job_id.removeprefix("mock_"))
+        if res is not None and (self.lose_all or number in self.lost):
+            res.state, res.exit_code = self.lost.get(number, ("CANCELLED by 1234", 0))
+        return res
+
+
+def _incomplete_result(case_dir: Path) -> TrialResult:
+    """What a run stopped halfway gives: RapidFOAM calls it usable because it has forces."""
+    return TrialResult(
+        case_dir=str(case_dir), case_name=case_dir.name, status="incomplete", usable=True,
+        feasible=False, infeasible_reason="incomplete_run(status=incomplete)", downforce_N=50.0, drag_N=90.0,
+    )
+
+
+def _evaluator_incomplete(*trial_ids: int):
+    names = {f"exp_{i:04d}_fast" for i in trial_ids}
+
+    def evaluate(case_dir: Path, study: StudyConfig) -> TrialResult:
+        if case_dir.parent.name in names:
+            return _incomplete_result(case_dir)
+        return _mock_aero_evaluator(case_dir, study)
+
+    return evaluate
+
+
+@pytest.mark.parametrize(
+    ("state", "exit_code", "lost"),
+    [
+        ("CANCELLED", 0, True),
+        ("CANCELLED by 1234", 0, True),
+        ("NODE_FAIL", 1, True),
+        ("BOOT_FAIL", None, True),
+        ("PREEMPTED", 0, True),
+        ("FAILED", 132, True),  # SIGILL: the node lacks an instruction set, whatever the design
+        ("FAILED", 1, False),
+        ("COMPLETED", 0, False),
+        ("TIMEOUT", 0, False),
+        ("OUT_OF_MEMORY", 0, False),
+    ],
+)
+def test_job_was_lost(state: str, exit_code: int | None, lost: bool) -> None:
+    assert job_was_lost(state, exit_code) is lost
+
+
+def test_lost_jobs_are_not_bad_designs(tmp_path: Path) -> None:
+    """A cancelled job or a dead node says nothing about the wing: it must not train the optimizer
+    or use up a trial."""
+    study = _small_async_study()
+    runner = _LosingRunner({1: ("CANCELLED by 1234", 0), 3: ("NODE_FAIL", 1), 4: ("FAILED", 132)})
+    run_dir = tmp_path / "lost"
+    seen: list[TrialRecord] = []
+    with _driver(study, run_dir, runner, _evaluator_incomplete(1, 3, 4)) as drv:
+        propose = drv.active_proposer.propose
+        drv.active_proposer.propose = lambda s, c, hist, run, n: (seen.extend(hist), propose(s, c, hist, run, n))[1]
+        trials = drv.run_exploration()
+
+    by_id = {t.trial_id: t for t in trials}
+    assert {i: by_id[i].infeasible_reason for i in (1, 3, 4)} == {
+        1: "job_cancelled", 3: "job_node_fail", 4: "job_failed(exit 132)",
+    }
+    for i in (1, 3, 4):
+        assert (by_id[i].state, by_id[i].feasible, by_id[i].downforce_N) == ("JOB_LOST", None, None)
+        assert by_id[i].job_id  # kept, so the job can still be looked up
+    # The lost slots were refilled, and no proposer was shown a lost design.
+    assert len([t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]) == study.optimization.n_trials
+    assert seen and not {1, 3, 4} & {t.trial_id for t in seen}
+
+    summary = generate_study_report(study, run_dir, export_winners=False)
+    assert summary["explore_job_lost_count"] == 3
+    assert summary["explore_feasible_count"] + summary["explore_cfd_failed_count"] == study.optimization.n_trials
+    assert "3 job(s) lost" in (run_dir / "report" / "report.md").read_text(encoding="utf-8")
+
+
+def test_job_cancelled_after_the_solver_finished_keeps_its_result(tmp_path: Path) -> None:
+    study = _small_async_study()
+    with _driver(study, tmp_path / "late", _LosingRunner({1: ("CANCELLED", 0)})) as drv:
+        trials = drv.run_exploration()
+    assert trials[0].state in ("COMPLETE", "CFD_FAILED") and trials[0].infeasible_reason != "job_cancelled"
+    assert not [t for t in trials if t.state == "JOB_LOST"]
+
+
+def test_a_run_that_really_failed_is_still_a_failed_design(tmp_path: Path) -> None:
+    study = _small_async_study()
+    runner = _LosingRunner({1: ("FAILED", 1), 2: ("TIMEOUT", 0)})
+    with _driver(study, tmp_path / "failed", runner, _evaluator_incomplete(1, 2)) as drv:
+        trials = drv.run_exploration()
+    assert [t.state for t in trials[:2]] == ["CFD_FAILED", "CFD_FAILED"]
+    assert len(trials) == study.optimization.n_trials
+
+
+def test_exploration_stops_when_every_job_is_lost_and_can_resume(tmp_path: Path) -> None:
+    """Cancelling all jobs must stop the study, not make it submit replacements for ever."""
+    study = _small_async_study()
+    run_dir = tmp_path / "all_lost"
+    runner = _LosingRunner(lose_all=True)
+    with _driver(study, run_dir, runner, lambda case_dir, _s: _incomplete_result(case_dir)) as drv:
+        with pytest.raises(RuntimeError, match="jobs in a row.*job_cancelled"):
+            drv.run_exploration()
+        rows = drv.store.list_trials(study.study_name)
+    assert rows and {t.state for t in rows} == {"JOB_LOST"}  # nothing left running
+    assert len(rows) < 2 * study.optimization.max_concurrent
+
+    with _driver(study, run_dir, MockAsyncRunner()) as drv:
+        trials = drv.run_exploration()
+    assert len([t for t in trials if t.state in ("COMPLETE", "CFD_FAILED")]) == study.optimization.n_trials
+
+
+def test_lost_verification_runs_again_on_restart(tmp_path: Path) -> None:
+    study = _verify_study()
+    run_dir = tmp_path / "ver_lost"
+    with _driver(study, run_dir, MockAsyncRunner()) as drv:
+        drv.run_exploration()
+
+    def incomplete(case_dir: Path, _s: StudyConfig) -> TrialResult:
+        return _incomplete_result(case_dir)
+
+    with _driver(study, run_dir, _LosingRunner(lose_all=True), incomplete) as drv:
+        first, _corr = drv.run_verification()
+    assert first and {t.state for t in first} == {"JOB_LOST"}
+
+    with _driver(study, run_dir, MockAsyncRunner()) as drv:
+        second, _corr = drv.run_verification()
+    done = [t for t in second if t.state in ("COMPLETE", "CFD_FAILED")]
+    assert {t.design_hash for t in done} == {t.design_hash for t in first}
+
+
+def test_interrupted_local_run_with_partial_forces_is_retried(tmp_path: Path) -> None:
+    study = _small_async_study()
+    run_dir = tmp_path / "partial"
+    killed = _interrupt_with_jobs_in_flight(study, run_dir)[0]
+    # MockAsyncRunner cannot re-attach, like LocalRunner
+    with _driver(study, run_dir, MockAsyncRunner(), _evaluator_incomplete(killed.trial_id)) as drv:
+        trials = drv.run_exploration()
+    assert killed.trial_id not in {t.trial_id for t in trials}
