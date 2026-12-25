@@ -1,6 +1,6 @@
 # RapidWing Studio
 
-_Updated: 2026-12-22 · Sources: `src/rapidwing/web/`, `src/rapidwing/cfd/launch.py`, `src/rapidwing/cfd/cluster_resources.py`, `tests/test_web_studio.py`_
+_Updated: 2026-12-24 · Sources: `src/rapidwing/web/`, `src/rapidwing/cfd/launch.py`, `src/rapidwing/cfd/cluster_resources.py`, `tests/test_web_studio.py`_
 
 ## Server
 
@@ -85,7 +85,7 @@ Everything that runs on the cluster is also generated there, by the same code as
   optimizations run the CLI detached (`_launch_detached` in `routers/runs.py`), so the Studio may
   close. Only the "local" targets generate cases on this computer.
 - The copy has no git history, so `.revision` files carry the commits that `detect_repo_shas` records.
-  Without them every trial's provenance would change and re-run.
+  Without them the hashes would no longer say which code a trial ran with.
 
 ## User interface (`web/static/`)
 

@@ -54,3 +54,9 @@ Updated the walltime note in the domain conventions with speeds measured on cpu-
 ## [2026-12-24] auto | Drag weight for the rear wing study
 
 Noted in the domain conventions what `lap_time_drag_weight_k` and `ref_point` affect, and why the study uses 0.5.
+
+## [2026-12-24] lint | Fix the resume, fallback and run time notes
+
+A resumed exploration keeps its earlier trials after a commit; the page said it re-runs them. Added the case
+where BoTorch returns a Sobol design under its own name, the slowest node's run time, the `screen_2d.py` layer
+exception, the missing study and folder, and which claims have no source in the repo.

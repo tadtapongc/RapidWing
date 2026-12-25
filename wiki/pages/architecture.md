@@ -1,6 +1,6 @@
 # Architecture and module contracts
 
-_Updated: 2026-12-22 · Sources: `src/rapidwing/`, `tests/test_architecture.py`_
+_Updated: 2026-12-24 · Sources: `src/rapidwing/`, `tests/test_architecture.py`_
 
 ## Layering
 
@@ -16,6 +16,8 @@ schema  ←  geometry  ←  cad  ←  cfd  ←  optimize  ←  cli / web
   in `KNOWN_DEBT` (`tests/test_architecture.py`): `cli.py` and `web/state.py` (`ClusterSSHClient`),
   `optimize/store.py` (RapidFOAM's commit) and `web/routers/runs.py` (log readers). Don't add more.
   The imports are lazy, inside functions.
+- One layer exception is tolerated there too: `cfd/screen_2d.py` uses `DesignSpaceCodec` and
+  `SobolProposer` from `optimize/`.
 - Optional heavy deps are lazy and feature-detected: `botorch`/`torch`
   (`driver.botorch_available()`), `optuna`, `build123d` (`step_exporter.build123d_available()`),
   `gmsh` (`screen_2d.gmsh_available()`).

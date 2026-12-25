@@ -1,6 +1,6 @@
 # Domain conventions and gotchas
 
-_Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geometry/`, `src/rapidwing/cfd/`_
+_Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geometry/`, `src/rapidwing/cfd/`, `src/rapidwing/optimize/`_
 
 ## Coordinates
 - Flow goes toward **−z**: the LE points to +z and the TE to −z.
@@ -72,7 +72,8 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   (`estimate_slurm_walltime`): meshing plus the full `end_time` iterations for the
   fidelity's `maxGlobalCells`, divided by `n_procs`, plus 25% margin, clamped to 4 h - 14 days.
   RapidFOAM's fixed preset (standard: 8 h) ignores core count: a 20M-cell standard run on 16
-  ranks takes ~31 s/iteration (~23 h for 2500 iterations) and timed out. The cost constants
+  ranks takes ~31 s/iteration on the faster node (~23 h for 2500 iterations) and timed out; the
+  slowest node can need about 41 h. The cost constants
   are those of the slowest node (cpu-x3850x6-01, up to 45 core-µs per cell and iteration; about twice
   cpu-sr850-01), because a timeout is recorded as a failed design; a pinned `slurm.time` is passed through unchanged.
 - **Grid studies pin the coarsest mesh's refinement levels** (`generate_grid_study_cases`, through
@@ -105,14 +106,16 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
 - **Provenance hash:**
   - Each trial is hashed from the design, the CFD config, the fidelity, and the git SHAs of
     RapidWing and RapidFOAM (`detect_repo_shas`).
-  - A new commit in either repo changes the hash. For exploration that means a resumed study
-    will re-run designs it has already evaluated.
+  - A new commit in either repo changes the hash. A resumed exploration still keeps its earlier
+    trials: they count towards the budget and train the proposer whatever their hash
+    (`StudyStore.count_cfd_trials`, `run_exploration`), and Sobol continues after them. A design runs
+    again only if a proposer suggests exactly the same one after the commit.
   - Uncommitted edits do **not** change it: two trials can share a hash and differ in code. Commit
     before a real study.
   - Verify and multipoint trials also store a `setup_hash` (`compute_setup_hash`: design,
     CFD config and fidelity, no SHAs). `OptimizationDriver._find_existing` falls back to
     `StudyStore.find_same_setup` for those stages, so restarting after a commit reuses their
-    `COMPLETE`/`RUNNING` runs instead of repeating them (~1 day each at standard). Rows from
+    `COMPLETE`/`RUNNING` runs instead of repeating them (1 to 2 days each at standard). Rows from
     before the column existed (NULL) match on design and fidelity alone. `CFD_FAILED` rows are
     not matched across commits, so new code retries them. A CFD config change still forces
     new runs. The column is added to old databases when `StudyStore` opens them.
@@ -120,7 +123,10 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   `busy_timeout=30000`. Never switch it to WAL, because `study.db` lives on shared cluster
   filesystems. Only one optimizer may write to a DB.
 
-## Physics guidance (from the original design spec)
+## Physics guidance
+
+_From the original design spec, which is not in the repo, so these points can't be checked here._
+
 - At about 20 m/s the element Reynolds numbers are low (roughly 2–5×10⁵), where `s1223`/`e423`
   are sensitive to laminar separation. Before a large `fast` campaign, sweep one variable at
   `fast` and `standard` and check rank correlation (ρ ≥ 0.85) with `rapidwing sweep`.

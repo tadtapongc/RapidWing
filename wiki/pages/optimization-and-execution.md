@@ -48,7 +48,8 @@ be stateless. Don't switch it to NSGA-II: rebuilt trials carry no generation, so
 leaves its random first generation (population 50) within a CFD-sized budget.
 
 If a proposer returns no valid candidate, the driver falls back to Sobol, and those trials are
-recorded with sampler `sobol`, not the proposer's name. If several rounds in a row submit
+recorded with sampler `sobol`, not the proposer's name. One exception: with fewer than two feasible
+results, `BoTorchQLogNEHVIProposer` itself returns a Sobol design, recorded under BoTorch's name. If several rounds in a row submit
 nothing and no case is running, exploration raises `RuntimeError` with the last rejection reason
 (`_MAX_FRUITLESS_ROUNDS`).
 
@@ -114,4 +115,4 @@ continues. Verify and multipoint don't replace a lost job in the same run, but a
   warns on `.sif`). `RAPIDWING_APPTAINER` names the executable, because login node frontend-01
   has none on `PATH` (`/work/utils/apptainer/app/bin/apptainer` works on all three).
   Measured on frontend-01 with 48 trials of history (2026-12-03): image check 25 s once,
-  a 2-candidate qLogNEHVI proposal 43 s, a STEP export 18 s.
+  a 2-candidate qLogNEHVI proposal 43 s, a STEP export 18 s (the measurement log is not in the repo).
