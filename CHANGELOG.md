@@ -38,6 +38,9 @@ releases yet; users install from git. Earlier changes are in the git history.
 - Studio: deleting, discarding edits and cancelling a SLURM job ask first, in the app's own dialogs.
 - Studio: Three.js and Chart.js ship with the app, so 3D and charts work offline.
 - Keep-out boxes are checked along the whole span, including the endplate and footplate.
+- `rear_wing_3elem` study: 1 N of drag now counts as 0.5 N of downforce when picking the best wing (was 2),
+  and the optimizer's reference point is 350 N downforce and 220 N drag (was 60 and 180). Both come from a
+  simple lap time model with typical Formula Student values, not from a measured car.
 
 ### Removed
 - Studio: the "Optimizer on this computer → SSH SLURM" mode, which generated its cases here. Use "On

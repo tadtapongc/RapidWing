@@ -50,3 +50,7 @@ the glossary.
 ## [2026-12-24] auto | Time limits fit the slowest node
 
 Updated the walltime note in the domain conventions with speeds measured on cpu-x3850x6-01.
+
+## [2026-12-24] auto | Drag weight for the rear wing study
+
+Noted in the domain conventions what `lap_time_drag_weight_k` and `ref_point` affect, and why the study uses 0.5.

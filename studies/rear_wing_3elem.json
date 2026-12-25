@@ -85,8 +85,8 @@
     "warmup_sobol_trials": 16,
     "n_trials": 48,
     "min_downforce_N": 80.0,
-    "ref_point": { "downforce_N": 60.0, "drag_N": 180.0 },
-    "lap_time_drag_weight_k": 2.0,
+    "ref_point": { "downforce_N": 350.0, "drag_N": 220.0 },
+    "lap_time_drag_weight_k": 0.5,
     "max_accept_drift_pct": 1.5,
     "max_accept_std_pct": 5.0,
     "objectives": [

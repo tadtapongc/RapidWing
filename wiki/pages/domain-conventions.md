@@ -128,7 +128,9 @@ _Updated: 2026-12-24 · Sources: `src/rapidwing/schema.py`, `src/rapidwing/geome
   Stage 0 2D bounds to 3D, add an upper AoA margin (+5° to +12°) and never clip 3D bounds
   at the 2D stall angle.
 - Lap-time weighting `J = DF − k·Drag`: the report ranks winners at k = 0.5 (skidpad), the
-  study's `lap_time_drag_weight_k` (default 2.0) and k = 3.0 (endurance).
+  study's `lap_time_drag_weight_k` (default 2.0) and k = 3.0 (endurance). k only ranks finished designs and
+  picks verify candidates; `ref_point` is what steers the search. `rear_wing_3elem` uses k = 0.5: a point-mass
+  lap model with typical Formula Student values gave 0.2 to 0.7. It ignores aero balance and energy use.
 
 ## Glossary
 

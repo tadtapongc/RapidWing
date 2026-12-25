@@ -104,7 +104,7 @@ def test_studio_feasibility_check_compare_and_cluster_status() -> None:
         )
     )
     assert len(cmp["candidates"]) == 2
-    assert cmp["candidates"][0]["lap_time_J"] == pytest.approx(60.0)
+    assert cmp["candidates"][0]["lap_time_J"] == pytest.approx(150.0)  # 180 - 0.5 * 60
     assert len(cmp["candidates"][1]["elements"]) == 3
 
 
